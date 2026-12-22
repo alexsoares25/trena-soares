@@ -1,0 +1,1866 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Trena Soares</title>
+<meta name="description" content="Conecta na trena laser Mileseey D5T por Bluetooth e desenha a planta com as medidas.">
+<meta name="theme-color" content="#15202A">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* Layout: app de campo em uma tela — faixa de leitura tipo visor LCD da trena no topo, painel de trabalho no meio, abas embaixo */
+:root{
+  --bg:#EDF1F0; --surface:#FFFFFF; --surface-2:#F5F7F7; --ink:#15202A; --muted:#5B6873; --line:#D2D9DC;
+  --laser:#D3312A; --laser-soft:#FCE8E6;
+  --plan:#1E5A8A; --plan-fill:rgba(30,90,138,.07); --plan-sel:rgba(211,49,42,.08);
+  --grid:#E0E6E6; --grid-maj:#C8D1D3;
+  --lcd:#D7DFCF; --lcd-ink:#1A2417; --lcd-dim:#687660;
+  --ok:#2E7A4C; --warn:#A35F00;
+  --f-display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"Atkinson Hyperlegible",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --r:10px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0D1317; --surface:#141C22; --surface-2:#1A242B; --ink:#E3EAEC; --muted:#93A1AA; --line:#2A3740;
+  --laser:#FF5A4D; --laser-soft:#3A1714;
+  --plan:#7FB6E2; --plan-fill:rgba(127,182,226,.08); --plan-sel:rgba(255,90,77,.10);
+  --grid:#1B252C; --grid-maj:#29353E;
+  --lcd:#1B251E; --lcd-ink:#D3E5C6; --lcd-dim:#7C9073;
+  --ok:#5BC488; --warn:#E3A243;
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#0D1317; --surface:#141C22; --surface-2:#1A242B; --ink:#E3EAEC; --muted:#93A1AA; --line:#2A3740;
+  --laser:#FF5A4D; --laser-soft:#3A1714;
+  --plan:#7FB6E2; --plan-fill:rgba(127,182,226,.08); --plan-sel:rgba(255,90,77,.10);
+  --grid:#1B252C; --grid-maj:#29353E;
+  --lcd:#1B251E; --lcd-ink:#D3E5C6; --lcd-dim:#7C9073;
+  --ok:#5BC488; --warn:#E3A243;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--f-body);-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--laser);outline-offset:2px}
+.gut{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.app{height:100%;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
+
+/* topo */
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:calc(env(safe-area-inset-top,0px) + 10px);padding-bottom:8px;background:var(--surface)}
+.proj{background:none;border:0;padding:0;text-align:left;display:flex;flex-direction:column;min-width:0}
+.brand{font:700 21px/1 var(--f-display);letter-spacing:.04em;text-transform:uppercase}
+.pname{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+.pname svg{width:12px;height:12px;flex:none}
+.conn{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:8px 14px;font-weight:700;font-size:14px;max-width:52vw;white-space:nowrap}
+.conn span{overflow:hidden;text-overflow:ellipsis}
+.conn .dot{width:10px;height:10px;border-radius:50%;background:var(--muted);flex:none}
+.conn[data-state="off"]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.conn[data-state="off"] .dot{background:var(--laser)}
+.conn[data-state="busy"] .dot{background:var(--warn);animation:pulse 1s infinite}
+.conn[data-state="on"] .dot{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+
+/* leitura */
+.readout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:10px 12px;padding-block:4px 10px;background:var(--surface);border-bottom:1px solid var(--line)}
+.lcd{position:relative;overflow:hidden;background:var(--lcd);color:var(--lcd-ink);border-radius:8px;padding:8px 12px 6px;box-shadow:inset 0 2px 0 rgba(0,0,0,.07),inset 0 0 0 1px rgba(0,0,0,.06)}
+.lcd-top{display:flex;justify-content:space-between;gap:6px;font:600 11px/1 var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:var(--lcd-dim)}
+.lcd-val{display:flex;align-items:baseline;gap:6px;font:600 clamp(38px,11.5vw,56px)/1.05 var(--f-display);font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap}
+.lcd-val .u{font-size:.42em;color:var(--lcd-dim)}
+.lcd.flash::after{content:"";position:absolute;inset:0;background:var(--laser);opacity:0;animation:flash .6s ease-out}
+.dest{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dest-lbl{font:600 11px/1 var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);padding-top:2px}
+.dest-val{display:flex;align-items:flex-start;gap:7px;font-weight:700;font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+.dest-val.on{color:var(--laser)}
+.dest-val.on::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--laser);margin-top:.33em;flex:none;animation:pulse 1.2s infinite}
+.dest-btns{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ghost{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:8px 6px;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* painéis */
+main{position:relative;min-height:0}
+.panel{position:absolute;inset:0}
+.scroll{overflow:auto;-webkit-overflow-scrolling:touch;padding-block:14px 28px}
+.stack{display:flex;flex-direction:column;gap:14px;max-width:640px;margin:0 auto}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.sec{font:700 13px/1.1 var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
+.muted{color:var(--muted)} .small{font-size:13px} p{margin:0}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.inp,.fld input{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:10px 12px;font-size:16px;color:var(--ink);width:100%;min-width:0}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--surface-2);padding:9px;font-weight:700;font-size:14px;color:var(--muted)}
+.seg button.on{background:var(--ink);color:var(--surface)}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chips.wrap{flex-wrap:wrap;overflow:visible}
+.chip{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.chip.add{border-style:dashed;color:var(--muted)}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:10px 14px;font-weight:700;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.btn.laser{background:var(--laser);border-color:var(--laser);color:#fff}
+.btn.danger{color:var(--laser)}
+.hint{font-size:13px;color:var(--muted)}
+
+/* campo de medida */
+.cell{position:relative;display:flex;align-items:baseline;justify-content:flex-end;gap:4px;width:100%;min-height:46px;padding:8px 12px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface-2);font:600 23px/1 var(--f-display);font-variant-numeric:tabular-nums;color:var(--ink);overflow:hidden}
+.cell:not(.has){justify-content:center;align-items:center}
+.cell:not(.has) .cv{font:700 14px/1 var(--f-body);color:var(--muted);white-space:nowrap}
+.cell .cu{font-size:14px;color:var(--muted)}
+.cell.on{border-color:var(--laser);background:var(--laser-soft);box-shadow:0 0 0 3px color-mix(in srgb,var(--laser) 18%,transparent)}
+.cell.on .cv{color:var(--laser)}
+.cell .beam{position:absolute;left:0;bottom:0;height:2px;width:100%;background:linear-gradient(90deg,transparent,var(--laser),transparent);animation:beam 1.6s linear infinite}
+.mrow{display:grid;grid-template-columns:118px minmax(0,1fr);align-items:center;gap:10px}
+.ml{font-weight:700;font-size:15px}
+.walls{display:flex;flex-direction:column;gap:8px}
+.wall{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,128px) 38px;gap:8px;align-items:center}
+.wn{font:700 16px var(--f-display);color:var(--muted)}
+select.turn,.ab select{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:10px 6px;font-size:14px;width:100%;min-width:0}
+.x{border:1px solid var(--line);background:var(--surface);border-radius:8px;height:42px;width:38px;font-size:20px;line-height:1;color:var(--muted)}
+.ab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:10px;border:1px dashed var(--line);border-radius:8px}
+.abq{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.abq label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+.abq input{width:58px;border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:9px 6px;text-align:center}
+.ab small{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+.res{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin:0}
+.res div{display:flex;flex-direction:column;min-width:0}
+.res dt{font-size:12px;color:var(--muted)}
+.res dd{margin:0;font:600 24px/1.1 var(--f-display);font-variant-numeric:tabular-nums}
+.res dd small{font:400 13px var(--f-body);color:var(--muted)}
+.res .big dd{font-size:32px}
+.note{border:1px solid var(--line);background:var(--surface-2);border-radius:8px;padding:10px 12px;font-size:14px}
+.note.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 9%,var(--surface))}
+.empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:24px 0}
+
+/* planta */
+#plan{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;background:var(--bg);user-select:none;-webkit-user-select:none}
+.plan-tools{position:absolute;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));bottom:12px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;pointer-events:none}
+.tool{pointer-events:auto;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:9px 14px;font-weight:700;font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.10);max-width:46vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tool.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+#plan .gmin{stroke:var(--grid);stroke-width:1}
+#plan .gmaj{stroke:var(--grid-maj);stroke-width:1}
+.rfill{fill:var(--plan-fill)} .rfill.sel{fill:var(--plan-sel)}
+.rhit{fill:none;stroke:transparent;stroke-width:26}
+.wall-l{stroke:var(--ink);stroke-width:3.5;fill:none;stroke-linecap:square;stroke-linejoin:miter}
+.wall-l.sel{stroke:var(--laser)}
+.closure{stroke:var(--muted);stroke-width:1.6;stroke-dasharray:6 5;fill:none}
+.dim{stroke:var(--plan);stroke-width:1;fill:none} .dim.cl{stroke:var(--muted)}
+.dimt{fill:var(--plan);font-family:var(--f-display);font-size:13px;font-weight:600}
+.dimt.cl{fill:var(--muted)}
+.rname{fill:var(--ink);font-family:var(--f-body);font-size:14px;font-weight:700}
+.rarea{fill:var(--muted);font-family:var(--f-display);font-size:13px;font-weight:600}
+.nextl{stroke:var(--laser);stroke-width:2;stroke-dasharray:4 4;fill:none}
+.nexth,.origin{fill:var(--laser)}
+.nextt{fill:var(--laser);font-family:var(--f-display);font-size:12px;font-weight:700;letter-spacing:.1em}
+.sbar{stroke:var(--ink);stroke-width:2;fill:none}
+.sbart{fill:var(--muted);font-family:var(--f-display);font-size:12px;font-weight:600}
+.emptyt{fill:var(--muted);font-family:var(--f-body);font-size:15px}
+
+/* medidas */
+.mlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.mlist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.mv{font:600 28px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.mv small{font-size:15px;color:var(--muted)}
+.mm{font-size:13px;color:var(--muted);grid-column:1;min-width:0;overflow-wrap:anywhere}
+.mb{grid-row:1/3;grid-column:2;display:flex;gap:6px;align-items:center}
+.mb .btn{padding:8px 10px}
+
+/* trena */
+.devname{font:700 26px/1.1 var(--f-display)}
+.chk{display:flex;gap:10px;align-items:center;font-size:15px}
+.chk input{width:20px;height:20px;accent-color:var(--laser);flex:none}
+.learn{display:flex;gap:8px;align-items:center}
+.learn .inp{flex:1}
+.learn span{color:var(--muted);font-weight:700}
+.console{font:12px/1.45 var(--f-mono);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;max-height:300px;overflow:auto;padding:4px 10px}
+.pk{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.pk:last-child{border-bottom:0}
+.pk .tm{color:var(--muted)}
+.pk .hx{overflow-wrap:anywhere}
+.pk .as{grid-column:2;color:var(--muted);overflow-wrap:anywhere}
+.pk .vl{grid-column:2;color:var(--ok);font-weight:500}
+.pk .vl.unk{color:var(--warn)}
+.pk.evt .hx{color:var(--muted);font-style:italic}
+.tree{font:12px/1.55 var(--f-mono);margin:0;padding:0;list-style:none;overflow-wrap:anywhere}
+.tree ul{list-style:none;padding-left:14px;margin:2px 0 8px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:4px;font-size:10px}
+.tag.live{border-color:var(--ok);color:var(--ok)}
+.uuids{display:flex;flex-direction:column;gap:6px;font:12px var(--f-mono)}
+.uuids div{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
+.pill{font:700 12px/1 var(--f-body);border-radius:999px;padding:6px 10px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.s-ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 50%,var(--line))}
+.pill.s-falta,.pill.s-erro{color:var(--laser);border-color:color-mix(in srgb,var(--laser) 45%,var(--line))}
+.pill.s-handshake{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.tyform{display:flex;flex-direction:column;gap:8px}
+.tyform .fld input{font-family:var(--f-mono);font-size:14px}
+details.sub{border-top:1px solid var(--line);padding-top:10px}
+details.sub summary{font-weight:700;font-size:14px;cursor:pointer}
+details.sub[open]>*+*{margin-top:10px}
+details.sub ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.tylist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tylist li{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface-2)}
+.tylist li div{display:flex;flex-direction:column;min-width:0}
+.tylist small{color:var(--muted);overflow-wrap:anywhere}
+.qrbox{display:flex;gap:14px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface-2)}
+.qrbox img{background:#fff;border-radius:6px;image-rendering:pixelated;max-width:100%;height:auto}
+.qrbox div{display:flex;flex-direction:column;gap:6px;min-width:160px;flex:1}
+.qrbox .wait{display:flex;align-items:center;gap:8px}
+.qrbox .wait::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--laser,#e0301e);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+ol.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+details.card summary{font:700 13px/1.1 var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);cursor:pointer}
+details.card ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:15px}
+
+/* abas */
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+.tabs button{position:relative;background:none;border:0;padding:9px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:3px;font:700 12px/1.1 var(--f-body);color:var(--muted)}
+.tabs svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs button[aria-current="page"]{color:var(--ink)}
+.tabs button[aria-current="page"]::before{content:"";position:absolute;top:0;left:28%;right:28%;height:3px;background:var(--laser);border-radius:0 0 3px 3px}
+.badge{position:absolute;top:4px;left:calc(50% + 6px);background:var(--laser);color:#fff;font-size:10px;line-height:1;border-radius:999px;padding:3px 5px;min-width:17px;text-align:center}
+
+/* folha inferior */
+.sheet-wrap{position:fixed;inset:0;background:rgba(8,13,17,.48);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.sheet{background:var(--surface);color:var(--ink);width:100%;max-width:560px;max-height:86vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:14px;animation:up .2s ease-out}
+.sheet h2{margin:0;font:700 23px/1.1 var(--f-display);letter-spacing:.04em;text-transform:uppercase;text-wrap:balance}
+.sheet-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.entry-in{display:flex;align-items:baseline;gap:8px;border-bottom:2px solid var(--ink);padding:4px 0}
+.entry-in input{border:0;background:none;outline:none;font:600 46px/1.1 var(--f-display);font-variant-numeric:tabular-nums;width:100%;min-width:0}
+.entry-in input.txt{font:700 26px/1.2 var(--f-body)}
+.entry-in input.bad{color:var(--laser)}
+.entry-in span{font:600 20px var(--f-display);color:var(--muted)}
+.plist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.pitem{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:10px 14px}
+.pitem small{color:var(--muted)}
+.pitem.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.pitem.on small{color:inherit;opacity:.75}
+.exlist{display:flex;flex-direction:column;gap:8px}
+.exi{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:12px 14px}
+.exi b{font:700 19px/1.1 var(--f-display);letter-spacing:.04em}
+.exi span{font-size:13px;color:var(--muted)}
+textarea.logbox{width:100%;min-height:220px;font:12px var(--f-mono);border:1px solid var(--line);border-radius:8px;background:var(--surface-2);padding:8px}
+.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:999px;font-size:14px;font-weight:700;z-index:60;width:max-content;max-width:calc(100% - 32px);text-align:center;box-shadow:0 6px 22px rgba(0,0,0,.22)}
+
+@keyframes pulse{50%{opacity:.3}}
+@keyframes flash{0%{opacity:.38}100%{opacity:0}}
+@keyframes beam{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+@keyframes up{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+@media (max-width:350px){.readout{grid-template-columns:1fr}.mrow{grid-template-columns:96px minmax(0,1fr)}}
+/* tela grande (PC): planta sempre à esquerda, leitura + painel + abas na coluna da direita */
+@media (min-width:980px){
+  .app{grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:auto auto minmax(0,1fr) auto}
+  .top{grid-column:1/-1;border-bottom:1px solid var(--line)}
+  .readout{grid-column:2;grid-row:2;border-left:1px solid var(--line);padding-block:14px 12px}
+  main{display:contents}
+  .panel{position:relative;inset:auto;min-height:0}
+  .panel[data-panel="plan"]{grid-column:1;grid-row:2/5}
+  .panel:not([data-panel="plan"]){grid-column:2;grid-row:3;border-left:1px solid var(--line)}
+  .tabs{grid-column:2;grid-row:4;grid-template-columns:repeat(3,1fr);border-left:1px solid var(--line)}
+  .tabs [data-tab="plan"]{display:none}
+  .plan-tools{bottom:16px;left:16px;right:16px}
+  .tool{max-width:none}
+}
+
+#printArea{display:none}
+@media print{
+  .app,.sheet-wrap,.toast{display:none!important}
+  body{background:#fff;color:#000}
+  #printArea{display:block;font:11pt/1.4 Arial,sans-serif;color:#000}
+  #printArea h1{font:700 18pt Arial,sans-serif;margin:0 0 2pt}
+  #printArea p{margin:0 0 10pt;color:#444}
+  #printArea svg{width:100%;height:auto;max-height:62vh;display:block;margin-bottom:12pt}
+  #printArea table{width:100%;border-collapse:collapse}
+  #printArea th,#printArea td{border-bottom:1px solid #aaa;padding:4pt 6pt;text-align:right}
+  #printArea th:first-child,#printArea td:first-child{text-align:left}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top gut">
+    <button class="proj" id="btnProj" aria-label="Projetos">
+      <span class="brand">Trena Soares</span>
+      <span class="pname"><span id="pname">Projeto</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+    </button>
+    <button class="conn" id="btnConn" data-state="off"><i class="dot"></i><span id="connTxt">Conectar trena</span></button>
+  </header>
+
+  <section class="readout gut" aria-live="polite">
+    <div class="lcd" id="lcd">
+      <div class="lcd-top"><span id="lcdSrc">Aguardando</span><span id="lcdTime"></span></div>
+      <div class="lcd-val"><span id="lcdVal">0,000</span><span class="u">m</span></div>
+    </div>
+    <div class="dest">
+      <div class="dest-lbl">Vai para</div>
+      <div class="dest-val" id="destVal">Nenhum campo</div>
+    </div>
+    <div class="dest-btns">
+      <button class="ghost" id="btnType">Digitar</button>
+      <button class="ghost" id="btnSkip">Pular campo</button>
+      <button class="ghost" id="btnSim">Simular</button>
+    </div>
+  </section>
+
+  <main>
+    <section class="panel" data-panel="plan">
+      <svg id="plan" role="img" aria-label="Croqui da planta"></svg>
+      <div class="plan-tools">
+        <button class="tool" id="tFit">Ajustar</button>
+        <button class="tool" id="tRot">Girar 90°</button>
+        <button class="tool" id="tEdit">Editar</button>
+        <button class="tool" id="tExp">Exportar</button>
+        <button class="tool primary" id="tAdd">+ Cômodo</button>
+      </div>
+    </section>
+    <section class="panel scroll gut" data-panel="room" id="p-room" hidden></section>
+    <section class="panel scroll gut" data-panel="meas" id="p-meas" hidden></section>
+    <section class="panel scroll gut" data-panel="dev" id="p-dev" hidden></section>
+  </main>
+
+  <nav class="tabs" aria-label="Seções">
+    <button data-tab="plan" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 12h8v8M11 4v4M15 12h6"/></svg>Planta</button>
+    <button data-tab="room" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 9h16v11H4zM4 4v3M20 4v3M4 5.5h16"/></svg>Cômodo</button>
+    <button data-tab="meas" aria-current="false"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg>Medidas<b class="badge" id="measCount" hidden></b></button>
+    <button data-tab="dev" aria-current="false"><svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="11" height="10" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M13.5 12H22"/></svg>Trena</button>
+  </nav>
+</div>
+
+<div class="sheet-wrap" id="sheetWrap" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div id="printArea"></div>
+
+<script>
+(()=>{
+'use strict';
+/*CORE-START*/
+const RAD=Math.PI/180;
+const uid=()=>Math.random().toString(36).slice(2,10);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const nf=(v,d=3)=>(v==null||!isFinite(v))?'—':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+function parseNum(s){
+  if(s==null) return NaN;
+  s=String(s).trim().replace(/\s+/g,'').replace(/m$/i,'');
+  if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
+  return parseFloat(s);
+}
+function mkRoom(nome,tipo){
+  tipo=tipo||'ret';
+  return {id:uid(),nome,tipo,walls:tipo==='ret'?[{len:null,turn:90},{len:null,turn:90}]:[{len:null,turn:90}],h:null,x:0,y:0,rot:0,closed:true,ab:[]};
+}
+function wallsOf(r){
+  if(r.tipo==='ret'){
+    const L=r.walls[0]?r.walls[0].len:null, C=r.walls[1]?r.walls[1].len:null;
+    return [{len:L,turn:90},{len:C,turn:90},{len:L,turn:90},{len:C,turn:90}];
+  }
+  return r.walls;
+}
+function geom(r){
+  const ws=wallsOf(r);
+  let x=0,y=0,hd=(r.rot||0)*RAD;
+  const pts=[{x:0,y:0}], segs=[];
+  for(let i=0;i<ws.length;i++){
+    const L=ws[i].len; if(!(L>0)) break;
+    const nx=x+L*Math.cos(hd), ny=y+L*Math.sin(hd);
+    segs.push({a:{x,y},b:{x:nx,y:ny},len:L,i});
+    x=nx; y=ny; pts.push({x,y});
+    hd+=(+ws[i].turn||0)*RAD;
+  }
+  const next={x,y,hd};
+  const gap=Math.hypot(x,y);
+  let close=null;
+  if(segs.length>=2&&r.closed!==false&&gap>0.004) close={a:{x,y},b:{x:0,y:0},len:gap};
+  if(segs.length>=2&&gap<=0.004) pts.pop();
+  const n=pts.length; let A=0,cx=0,cy=0;
+  if(n>=3){
+    for(let i=0;i<n;i++){const p=pts[i],q=pts[(i+1)%n],c=p.x*q.y-q.x*p.y;A+=c;cx+=(p.x+q.x)*c;cy+=(p.y+q.y)*c;}
+    A/=2;
+  }
+  if(n>=3&&Math.abs(A)>1e-9){cx/=6*A;cy/=6*A;}
+  else{cx=0;cy=0;for(const p of pts){cx+=p.x;cy+=p.y;}cx/=n;cy/=n;}
+  const perim=segs.reduce((s,g)=>s+g.len,0)+(close?close.len:0);
+  const ox=r.x||0, oy=r.y||0, o=p=>({x:p.x+ox,y:p.y+oy});
+  return {
+    pts:pts.map(o), segs:segs.map(g=>({a:o(g.a),b:o(g.b),len:g.len,i:g.i})),
+    close:close&&{a:o(close.a),b:o(close.b),len:close.len},
+    area:Math.abs(A), sa:A, perim, c:o({x:cx,y:cy}), next:{x:next.x+ox,y:next.y+oy,hd:next.hd},
+    complete:ws.length>0&&segs.length===ws.length, gap:segs.length>=2?gap:0, nseg:segs.length
+  };
+}
+function totals(r){
+  const g=geom(r); const h=r.h>0?r.h:null;
+  const bruta=h?g.perim*h:null;
+  const ab=(r.ab||[]).reduce((s,a)=>s+((a.w>0&&a.hh>0)?a.w*a.hh*(a.q||1):0),0);
+  return {g,piso:g.area,perim:g.perim,h,bruta,ab,liq:bruta!=null?Math.max(0,bruta-ab):null,vol:h?g.area*h:null};
+}
+function normalOut(a,b,sa,c){
+  const dx=b.x-a.x, dy=b.y-a.y, L=Math.hypot(dx,dy)||1; let nx,ny;
+  if(Math.abs(sa)>1e-9){ if(sa>0){nx=dy/L;ny=-dx/L;}else{nx=-dy/L;ny=dx/L;} }
+  else{ nx=-dy/L; ny=dx/L; const mx=(a.x+b.x)/2-c.x, my=(a.y+b.y)/2-c.y; if(mx*nx+my*ny<0){nx=-nx;ny=-ny;} }
+  return {nx,ny};
+}
+function pip(p,poly){
+  let ins=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j]; if(((a.y>p.y)!==(b.y>p.y))&&(p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)) ins=!ins;}
+  return ins;
+}
+// cota vai para fora; se cair dentro de outro cômodo (parede compartilhada), vai para dentro
+function cotaN(a,b,g,others,d,inside){
+  const n=normalOut(a,b,g.sa,g.c), m={x:(a.x+b.x)/2+n.nx*d,y:(a.y+b.y)/2+n.ny*d};
+  if(!others.some(P=>P.length>=3&&pip(m,P))) return n;
+  return inside?{nx:-n.nx,ny:-n.ny}:null;
+}
+
+/* --- decodificação dos pacotes Bluetooth --- */
+const isTextual=b=>b.length>0&&Array.prototype.every.call(b,x=>(x>=32&&x<127)||x===10||x===13||x===9);
+const toHex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join(' ').toUpperCase();
+const toAscii=b=>Array.from(b,x=>x>=32&&x<127?String.fromCharCode(x):'·').join('');
+const dvOf=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+function bcd(b,o,n){let v=0;for(let k=0;k<n;k++){const hi=b[o+k]>>4,lo=b[o+k]&15;if(hi>9||lo>9)return NaN;v=v*100+hi*10+lo;}return v;}
+const rd={
+  u16le:(b,o)=>b[o]|(b[o+1]<<8), u16be:(b,o)=>(b[o]<<8)|b[o+1],
+  u24le:(b,o)=>b[o]|(b[o+1]<<8)|(b[o+2]<<16), u24be:(b,o)=>(b[o]<<16)|(b[o+1]<<8)|b[o+2],
+  u32le:(b,o)=>dvOf(b).getUint32(o,true), u32be:(b,o)=>dvOf(b).getUint32(o,false),
+  f32le:(b,o)=>dvOf(b).getFloat32(o,true), f32be:(b,o)=>dvOf(b).getFloat32(o,false),
+  bcd3:(b,o)=>bcd(b,o,3), bcd4:(b,o)=>bcd(b,o,4)
+};
+// [tipo, bytes, escalas para metros, prioridade]
+const TYPES=[
+  ['f32le',4,[1,1e-3],1],['f32be',4,[1,1e-3],1],
+  ['u32le',4,[1e-3,1e-4,1e-5],2],['u32be',4,[1e-3,1e-4,1e-5],2],['bcd4',4,[1e-3,1e-4,1e-5],2],
+  ['u24le',3,[1e-3,1e-4],3],['u24be',3,[1e-3,1e-4],3],['bcd3',3,[1e-3,1e-4],3],
+  ['u16le',2,[1e-3,1e-4],4],['u16be',2,[1e-3,1e-4],4]
+];
+const ruleSig=r=>[r.type,r.ch,r.len,r.off,r.scale,r.nth,r.dp].join('|');
+function ruleMatches(rule,b){return rule&&rule.type!=='ascii'&&b.length===rule.len&&(rule.off===0||b[0]===rule.head);}
+function applyRule(rule,b){const raw=rd[rule.type](b,rule.off);const v=raw*rule.scale;return isFinite(v)&&v>0?v:null;}
+const NUMRE=/-?\d+(?:[.,]\d+)?/g;
+function parseTextMeasure(s){
+  const re=/(-?\d+(?:[.,]\d+)?)\s*(mm|cm|m|ft|in|'|"|°|%)?/gi; let m,best=null;
+  while((m=re.exec(s))){
+    const num=parseFloat(m[1].replace(',','.')); const u=(m[2]||'').toLowerCase(); const dec=/[.,]/.test(m[1]);
+    let v=null;
+    if(u==='°'||u==='%') continue;
+    if(u==='mm')v=num/1000; else if(u==='cm')v=num/100; else if(u==='m')v=num;
+    else if(u==='ft'||u==="'")v=num*0.3048; else if(u==='in'||u==='"')v=num*0.0254; else if(dec)v=num;
+    if(v!=null&&v>0.01&&v<300){ if(u==='m') return v; if(best==null) best=v; }
+  }
+  return best;
+}
+function learnFormat(V,packets,lines,dps){
+  const tol=0.00055+V*1e-5; const cands=[];
+  // dados já decifrados da trena Tuya (DP = data point): o caminho mais confiável
+  (dps||[]).slice(0,20).forEach((d,age)=>{
+    if(typeof d.value!=='number'||d.value<=0) return;
+    for(const sc of [1e-3,1e-4,1e-5,1e-2,1e-1,1]){const err=Math.abs(d.value*sc-V); if(err<=tol) cands.push({age,prio:-1,err,pk:null,dp:d,rule:{type:'tuyadp',dp:d.id,scale:sc}});}
+  });
+  (lines||[]).slice(0,8).forEach((ln,age)=>{
+    const nums=ln.text.match(NUMRE)||[];
+    nums.forEach((s,k)=>{const n=parseFloat(s.replace(',','.'));
+      for(const sc of [1,1e-3,1e-2,0.3048,0.0254]) if(Math.abs(n*sc-V)<=tol) cands.push({age,prio:0,err:Math.abs(n*sc-V),pk:null,rule:{type:'ascii',ch:ln.ch,nth:k,scale:sc}});
+    });
+  });
+  (packets||[]).filter(p=>p.bytes).slice(0,30).forEach((pk,age)=>{
+    const b=pk.bytes;
+    for(const [id,n,scales,prio] of TYPES){
+      for(let o=0;o+n<=b.length;o++){
+        const raw=rd[id](b,o); if(!isFinite(raw)||raw<=0) continue;
+        for(const sc of scales){const err=Math.abs(raw*sc-V); if(err<=tol) cands.push({age,prio,err,pk,rule:{type:id,ch:pk.ch,len:b.length,head:b[0],off:o,scale:sc}});}
+      }
+    }
+  });
+  // dado Tuya primeiro, depois texto; depois o pacote mais recente, o tipo mais comum e o menor erro
+  const grp=c=>c.prio<=0?c.prio:1;
+  cands.sort((a,b)=>grp(a)-grp(b)||a.age-b.age||a.prio-b.prio||a.err-b.err);
+  return cands;
+}
+function describeRule(r){
+  if(!r) return '';
+  if(r.type==='ascii') return `texto, ${r.nth+1}º número${r.scale!==1?` × ${r.scale}`:''}`;
+  if(r.type==='tuyadp') return `dado nº ${r.dp} da trena (Tuya), em ${({'0.001':'mm','0.0001':'0,1 mm','0.00001':'0,01 mm','0.01':'cm','0.1':'dm','1':'m'})[String(r.scale)]||'× '+r.scale}${r.confirmed?' · confirmado em 2 medições':''}`;
+  const nm={f32le:'float32 LE',f32be:'float32 BE',u32le:'inteiro 32 bits LE',u32be:'inteiro 32 bits BE',u24le:'inteiro 24 bits LE',u24be:'inteiro 24 bits BE',u16le:'inteiro 16 bits LE',u16be:'inteiro 16 bits BE',bcd4:'BCD 4 bytes',bcd3:'BCD 3 bytes'}[r.type]||r.type;
+  const un={'1':'m','0.001':'mm','0.0001':'0,1 mm','0.00001':'0,01 mm','0.01':'cm'}[String(r.scale)]||`× ${r.scale}`;
+  return `${nm} em ${un}, byte ${r.off} de pacotes com ${r.len} bytes${r.confirmed?' · confirmado em 2 medições':''}`;
+}
+
+/* --- DXF (R12, metros) --- */
+function dxfText(s){return String(s).replace(/[^\x20-\x7E]/g,ch=>'\\U+'+ch.codePointAt(0).toString(16).toUpperCase().padStart(4,'0'));}
+function buildDXF(rooms){
+  const o=[]; const P=(c,v)=>{o.push(String(c),String(v));}; const f=n=>(Math.round(n*1e4)/1e4).toFixed(4);
+  P(0,'SECTION');P(2,'HEADER');P(9,'$ACADVER');P(1,'AC1009');P(9,'$INSUNITS');P(70,6);P(0,'ENDSEC');
+  P(0,'SECTION');P(2,'TABLES');
+  P(0,'TABLE');P(2,'LTYPE');P(70,1);P(0,'LTYPE');P(2,'CONTINUOUS');P(70,0);P(3,'Solid line');P(72,65);P(73,0);P(40,'0.0');P(0,'ENDTAB');
+  const layers=[['PAREDES',7],['FECHAMENTO',8],['COTAS',5],['TEXTOS',1]];
+  P(0,'TABLE');P(2,'LAYER');P(70,layers.length);
+  for(const [n,c] of layers){P(0,'LAYER');P(2,n);P(70,0);P(62,c);P(6,'CONTINUOUS');}
+  P(0,'ENDTAB');P(0,'ENDSEC');
+  P(0,'SECTION');P(2,'ENTITIES');
+  const line=(a,b,l)=>{P(0,'LINE');P(8,l);P(10,f(a.x));P(20,f(-a.y));P(30,'0.0');P(11,f(b.x));P(21,f(-b.y));P(31,'0.0');};
+  const text=(x,y,h,s,l,rot)=>{P(0,'TEXT');P(8,l);P(10,f(x));P(20,f(-y));P(30,'0.0');P(40,f(h));P(1,dxfText(s));P(50,f(rot||0));P(72,1);P(11,f(x));P(21,f(-y));P(31,'0.0');P(73,2);};
+  const polys=new Map(rooms.map(r=>[r.id,geom(r).pts]));
+  for(const r of rooms){
+    const g=geom(r), others=rooms.filter(o=>o.id!==r.id).map(o=>polys.get(o.id));
+    const all=g.segs.map(s=>({a:s.a,b:s.b,len:s.len,cl:false}));
+    if(g.close) all.push({a:g.close.a,b:g.close.b,len:g.close.len,cl:true});
+    for(const s of all){
+      line(s.a,s.b,s.cl?'FECHAMENTO':'PAREDES');
+      const {nx,ny}=cotaN(s.a,s.b,g,others,0.25,true); const off=0.12;
+      const a2={x:s.a.x+nx*off,y:s.a.y+ny*off}, b2={x:s.b.x+nx*off,y:s.b.y+ny*off};
+      line(a2,b2,'COTAS');
+      let ang=Math.atan2(-(s.b.y-s.a.y),s.b.x-s.a.x)/RAD; if(ang>90)ang-=180; if(ang<=-90)ang+=180;
+      text((a2.x+b2.x)/2+nx*0.12,(a2.y+b2.y)/2+ny*0.12,0.1,(s.cl?'~':'')+nf(s.len,2),'COTAS',ang);
+    }
+    text(g.c.x,g.c.y-0.1,0.18,r.nome,'TEXTOS',0);
+    if(g.area>0) text(g.c.x,g.c.y+0.18,0.13,nf(g.area,2)+' m²','TEXTOS',0);
+  }
+  P(0,'ENDSEC');P(0,'EOF');
+  return o.join('\r\n')+'\r\n';
+}
+/* --- Tuya BLE: a D5T aparece como "TY" e cifra tudo (AES-128-CBC) ---
+   Protocolo conforme o projeto aberto ha_tuya_ble (PlusPlus-ua). */
+const MD5=(()=>{
+  const K=new Uint32Array(64), S=[7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  for(let i=0;i<64;i++) K[i]=Math.floor(Math.abs(Math.sin(i+1))*2**32)>>>0;
+  return msg=>{
+    const n=msg.length, total=(((n+8)>>6)+1)*64, b=new Uint8Array(total); b.set(msg); b[n]=0x80;
+    const dv=new DataView(b.buffer), bits=n*8; dv.setUint32(total-8,bits>>>0,true); dv.setUint32(total-4,Math.floor(bits/2**32),true);
+    let a0=0x67452301,b0=0xefcdab89,c0=0x98badcfe,d0=0x10325476; const M=new Uint32Array(16);
+    for(let off=0;off<total;off+=64){
+      for(let i=0;i<16;i++) M[i]=dv.getUint32(off+i*4,true);
+      let A=a0,B=b0,C=c0,D=d0;
+      for(let i=0;i<64;i++){
+        let F,g;
+        if(i<16){F=(B&C)|(~B&D);g=i;} else if(i<32){F=(D&B)|(~D&C);g=(5*i+1)%16;}
+        else if(i<48){F=B^C^D;g=(3*i+5)%16;} else{F=C^(B|~D);g=(7*i)%16;}
+        F=(F+A+K[i]+M[g])>>>0; A=D; D=C; C=B; B=(B+((F<<S[i])|(F>>>(32-S[i]))))>>>0;
+      }
+      a0=(a0+A)>>>0; b0=(b0+B)>>>0; c0=(c0+C)>>>0; d0=(d0+D)>>>0;
+    }
+    const out=new Uint8Array(16), o=new DataView(out.buffer);
+    o.setUint32(0,a0,true); o.setUint32(4,b0,true); o.setUint32(8,c0,true); o.setUint32(12,d0,true);
+    return out;
+  };
+})();
+const AES128=(()=>{
+  const sb=new Uint8Array(256), isb=new Uint8Array(256), rotl=(x,s)=>((x<<s)|(x>>>(8-s)))&0xff;
+  let p=1,q=1;
+  do{
+    p=(p^(p<<1)^(p&0x80?0x1b:0))&0xff;
+    q^=q<<1; q^=q<<2; q^=q<<4; q&=0xff; if(q&0x80) q^=0x09;
+    sb[p]=(q^rotl(q,1)^rotl(q,2)^rotl(q,3)^rotl(q,4)^0x63)&0xff;
+  }while(p!==1);
+  sb[0]=0x63; for(let i=0;i<256;i++) isb[sb[i]]=i;
+  const xt=a=>((a<<1)^(a&0x80?0x1b:0))&0xff;
+  const mul=(a,b)=>{let r=0; while(b){if(b&1) r^=a; a=xt(a); b>>=1;} return r;};
+  function expand(key){
+    const w=new Uint8Array(176); w.set(key.slice(0,16)); let rc=1;
+    for(let i=16;i<176;i+=4){
+      let t0=w[i-4],t1=w[i-3],t2=w[i-2],t3=w[i-1];
+      if(i%16===0){const t=t0; t0=sb[t1]^rc; t1=sb[t2]; t2=sb[t3]; t3=sb[t]; rc=xt(rc);}
+      w[i]=w[i-16]^t0; w[i+1]=w[i-15]^t1; w[i+2]=w[i-14]^t2; w[i+3]=w[i-13]^t3;
+    }
+    return w;
+  }
+  const shift=s=>{const t=s.slice(); for(let c=0;c<4;c++) for(let r=0;r<4;r++) s[c*4+r]=t[((c+r)%4)*4+r];};
+  const ishift=s=>{const t=s.slice(); for(let c=0;c<4;c++) for(let r=0;r<4;r++) s[c*4+r]=t[((c-r+4)%4)*4+r];};
+  const mix=s=>{for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+    s[i]=xt(a0)^xt(a1)^a1^a2^a3; s[i+1]=a0^xt(a1)^xt(a2)^a2^a3; s[i+2]=a0^a1^xt(a2)^xt(a3)^a3; s[i+3]=xt(a0)^a0^a1^a2^xt(a3);}};
+  const imix=s=>{for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+    s[i]=mul(a0,14)^mul(a1,11)^mul(a2,13)^mul(a3,9); s[i+1]=mul(a0,9)^mul(a1,14)^mul(a2,11)^mul(a3,13);
+    s[i+2]=mul(a0,13)^mul(a1,9)^mul(a2,14)^mul(a3,11); s[i+3]=mul(a0,11)^mul(a1,13)^mul(a2,9)^mul(a3,14);}};
+  function enc(w,inp){
+    const s=Uint8Array.from(inp); for(let i=0;i<16;i++) s[i]^=w[i];
+    for(let r=1;r<=10;r++){for(let i=0;i<16;i++) s[i]=sb[s[i]]; shift(s); if(r<10) mix(s); for(let i=0;i<16;i++) s[i]^=w[r*16+i];}
+    return s;
+  }
+  function dec(w,inp){
+    const s=Uint8Array.from(inp); for(let i=0;i<16;i++) s[i]^=w[160+i];
+    for(let r=9;r>=0;r--){ishift(s); for(let i=0;i<16;i++) s[i]=isb[s[i]]; for(let i=0;i<16;i++) s[i]^=w[r*16+i]; if(r>0) imix(s);}
+    return s;
+  }
+  return {
+    cbcEncrypt(key,iv,data){const w=expand(key), out=new Uint8Array(data.length); let prev=iv;
+      for(let i=0;i<data.length;i+=16){const x=new Uint8Array(16); for(let j=0;j<16;j++) x[j]=data[i+j]^prev[j]; prev=enc(w,x); out.set(prev,i);} return out;},
+    cbcDecrypt(key,iv,data){const w=expand(key), out=new Uint8Array(data.length); let prev=iv;
+      for(let i=0;i<data.length;i+=16){const c=data.slice(i,i+16), x=dec(w,c); for(let j=0;j<16;j++) out[i+j]=x[j]^prev[j]; prev=c;} return out;}
+  };
+})();
+const TUYA={
+  SERVICES:['00001910-0000-1000-8000-00805f9b34fb','0000fd50-0000-1000-8000-00805f9b34fb','0000a201-0000-1000-8000-00805f9b34fb'],
+  NOTIFY:['00002b10-0000-1000-8000-00805f9b34fb','00000002-0000-1001-8001-00805f9b07d0'],
+  WRITE:['00002b11-0000-1000-8000-00805f9b34fb','00000001-0000-1001-8001-00805f9b07d0'],
+  MTU:20
+};
+const enc8=s=>new TextEncoder().encode(String(s));
+function concatB(...parts){const n=parts.reduce((s,x)=>s+x.length,0), o=new Uint8Array(n); let p=0; for(const x of parts){o.set(x,p); p+=x.length;} return o;}
+function crc16tuya(d){let c=0xffff; for(const x of d){c^=x; for(let k=0;k<8;k++){const t=c&1; c>>=1; if(t) c^=0xa001;}} return c;}
+function packInt(v){const o=[]; for(;;){let b=v&0x7f; v=Math.floor(v/128); if(v) b|=0x80; o.push(b); if(!v) break;} return o;}
+function unpackInt(d,pos){let r=0,k=0; while(k<5){if(pos+k>=d.length) throw new Error('varint'); const b=d[pos+k]; r|=(b&0x7f)<<(k*7); k++; if(!(b&0x80)) break;} if(k>4) throw new Error('varint'); return [r,pos+k];}
+function tuyaBuild(seq,code,data,respTo,key,flag,ver,iv){
+  const h=new Uint8Array(12), dv=new DataView(h.buffer);
+  dv.setUint32(0,seq); dv.setUint32(4,respTo); dv.setUint16(8,code); dv.setUint16(10,data.length);
+  let raw=concatB(h,data); const crc=crc16tuya(raw); raw=concatB(raw,[crc>>8,crc&255]);
+  const padded=new Uint8Array(Math.ceil(raw.length/16)*16); padded.set(raw);
+  const all=concatB([flag],iv,AES128.cbcEncrypt(key,iv,padded)), out=[];
+  for(let pos=0,num=0;pos<all.length;num++){
+    let head=packInt(num); if(num===0) head=head.concat(packInt(all.length),[(ver<<4)&0xff]);
+    const part=all.slice(pos,pos+TUYA.MTU-head.length); out.push(concatB(head,part)); pos+=part.length;
+  }
+  return out;
+}
+class TuyaRx{
+  constructor(){this.reset();}
+  reset(){this.buf=null; this.exp=0; this.len=0;}
+  push(d){
+    let [num,pos]=unpackInt(d,0);
+    if(num<this.exp) this.reset();
+    if(num!==this.exp){this.reset(); throw new Error('pacote fora de ordem');}
+    if(num===0){this.buf=[]; [this.len,pos]=unpackInt(d,pos); pos+=1;}
+    for(let i=pos;i<d.length;i++) this.buf.push(d[i]);
+    this.exp++;
+    if(this.buf.length>this.len){this.reset(); throw new Error('tamanho inesperado');}
+    if(this.buf.length===this.len){const b=Uint8Array.from(this.buf); this.reset(); return b;}
+    return null;
+  }
+}
+function tuyaParse(buf,keyFor){
+  const flag=buf[0], key=keyFor(flag); if(!key) throw new Error('sem a chave '+flag);
+  const iv=buf.slice(1,17), body=buf.slice(17); if(!body.length||body.length%16) throw new Error('bloco inválido');
+  const raw=AES128.cbcDecrypt(key,iv,body), dv=new DataView(raw.buffer);
+  const seq=dv.getUint32(0), respTo=dv.getUint32(4), code=dv.getUint16(8), len=dv.getUint16(10), end=12+len;
+  if(raw.length<end) throw new Error('tamanho');
+  if(raw.length>end+1&&((raw[end]<<8)|raw[end+1])!==crc16tuya(raw.slice(0,end))) throw new Error('CRC');
+  return {seq,respTo,code,data:raw.slice(12,end),flag};
+}
+function tuyaDPs(d,pos,len2){
+  const out=[], min=len2?5:4;
+  while(d.length-pos>=min){
+    const id=d[pos++], type=d[pos++]; if(type>5) throw new Error('tipo');
+    let n; if(len2){n=(d[pos]<<8)|d[pos+1]; pos+=2;} else n=d[pos++];
+    if(pos+n>d.length) throw new Error('tamanho');
+    const raw=d.slice(pos,pos+n); pos+=n; let value=raw;
+    if(type===1) value=raw.some(x=>x!==0);
+    else if(type===2||type===4){value=0; for(const x of raw) value=value*256+x; if(n&&(raw[0]&0x80)) value-=2**(8*n);}
+    else if(type===3) value=new TextDecoder().decode(raw);
+    out.push({id,type,value});
+  }
+  return {dps:out,rest:d.length-pos};
+}
+function tuyaParseAny(d,offsets,len2){
+  for(const o of offsets){try{const r=tuyaDPs(d,o,len2); if(r.dps.length&&r.rest===0) return r.dps;}catch(e){}}
+  for(const o of offsets){try{const r=tuyaDPs(d,o,len2); if(r.dps.length) return r.dps;}catch(e){}}
+  return [];
+}
+const tuyaTsEnd=(d,pos)=>pos+1+(d[pos]===0?13:4);
+const i16=v=>[(v>>8)&255,v&255];
+const tzHundred=()=>-Math.trunc(new Date().getTimezoneOffset()*60/36);
+class TuyaSession{
+  constructor(write,cr,cb){
+    this.write=write; this.cb=cb||{};
+    this.key6=enc8(String(cr.key).slice(0,6)); this.uuid=String(cr.uuid); this.devId=String(cr.id);
+    this.loginKey=MD5(this.key6); this.sessionKey=null; this.authKey=null;
+    this.seq=1; this.ver=3; this.rx=new TuyaRx(); this.waits=new Map(); this.paired=false; this.info=null; this.closed=false;
+  }
+  keyFor(f){return f===4?this.loginKey:f===5?this.sessionKey:f===1?this.authKey:null;}
+  log(m){if(this.cb.log) this.cb.log(m);}
+  async send(code,data,respTo,waitMs){
+    const seq=this.seq++, first=code===0, key=first?this.loginKey:this.sessionKey;
+    if(!key) throw new Error('sem chave de sessão');
+    const iv=new Uint8Array(16); crypto.getRandomValues(iv);
+    const pkts=tuyaBuild(seq,code,data,respTo||0,key,first?4:5,this.ver,iv);
+    let pr=null;
+    if(waitMs) pr=new Promise((res,rej)=>{const t=setTimeout(()=>{this.waits.delete(seq); rej(new Error('a trena não respondeu'));},waitMs); this.waits.set(seq,{res,rej,t});});
+    try{for(const p of pkts){if(this.closed) throw new Error('desconectada'); await this.write(p);}}
+    catch(e){const w=this.waits.get(seq); if(w){clearTimeout(w.t); this.waits.delete(seq);} throw e;}
+    return pr;
+  }
+  reply(code,data,seq){this.send(code,Uint8Array.from(data),seq,0).catch(e=>this.log('Tuya: resposta não enviada ('+e.message+')'));}
+  async start(){
+    let ok=false;
+    for(const v of [3,2,4]){
+      this.ver=v;
+      try{await this.send(0,new Uint8Array(0),0,3500); ok=true; break;}catch(e){if(this.closed) throw e;}
+    }
+    if(!ok) throw new Error('a trena não respondeu ao pedido de identificação (chave errada ou Smart Life aberto)');
+    const req=new Uint8Array(44); req.set(concatB(enc8(this.uuid),this.key6,enc8(this.devId)).slice(0,44));
+    await this.send(1,req,0,6000);
+    this.paired=true;
+    try{await this.send(3,new Uint8Array(0),0,3000);}catch(e){}
+    return this.info;
+  }
+  close(){this.closed=true; for(const [,w] of this.waits){clearTimeout(w.t); w.rej(new Error('desconectada'));} this.waits.clear();}
+  onNotify(bytes){
+    let full; try{full=this.rx.push(bytes);}catch(e){this.log('Tuya: '+e.message); return;}
+    if(!full) return;
+    let m; try{m=tuyaParse(full,f=>this.keyFor(f));}catch(e){this.log('Tuya: não consegui decifrar ('+e.message+'). A chave está certa?'); return;}
+    this.handle(m);
+  }
+  dps(list){if(list.length&&this.cb.onDP) this.cb.onDP(list);}
+  handle({seq,respTo,code,data}){
+    let result=0;
+    switch(code){
+      case 0x0000:
+        if(data.length<46){result=-1; break;}
+        this.ver=data[2]; this.sessionKey=MD5(concatB(this.key6,data.slice(6,12))); this.authKey=data.slice(14,46);
+        this.info={fw:`${data[0]}.${data[1]}`,proto:`${data[2]}.${data[3]}`,hw:`${data[12]}.${data[13]}`,bound:data[5]!==0};
+        break;
+      case 0x0001: result=data.length?data[0]:-1; if(result===2) result=0; break;
+      case 0x0002: case 0x0003: result=data.length?data[0]:0; break;
+      case 0x8011: this.reply(code,concatB(enc8(String(Date.now())),i16(tzHundred())),seq); break;
+      case 0x8012: {const d=new Date(); this.reply(code,[d.getFullYear()%100,d.getMonth()+1,d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds(),(d.getDay()+6)%7,...i16(tzHundred())],seq); break;}
+      case 0x8001: this.dps(tuyaParseAny(data,[0],false)); this.reply(code,[],seq); break;
+      case 0x8003: this.dps(tuyaParseAny(data,[tuyaTsEnd(data,0)],false)); this.reply(code,[],seq); break;
+      case 0x8004: this.dps(tuyaParseAny(data,[3,2],false)); this.reply(code,[...data.slice(0,3),0],seq); break;
+      case 0x8005: this.dps(tuyaParseAny(data,[tuyaTsEnd(data,3)],false)); this.reply(code,[...data.slice(0,3),0],seq); break;
+      case 0x8006: case 0x8007: this.dps(tuyaParseAny(data,[7,5,4,3,0],true)); this.reply(code,[...data.slice(0,4),0],seq); break;
+    }
+    if(this.cb.onPayload) this.cb.onPayload(code,data);
+    if(respTo){
+      const w=this.waits.get(respTo);
+      if(w){clearTimeout(w.t); this.waits.delete(respTo);
+        if(result===0) w.res(result);
+        else w.rej(new Error(code===1?`a trena recusou o pareamento (código ${result})`:`a trena respondeu com erro ${result}`));}
+    }
+  }
+}
+/*CORE-END*/
+
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hms=t=>new Date(t).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const slug=s=>String(s||'projeto').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').toLowerCase()||'projeto';
+
+/* ================= dados ================= */
+const KEY='trena-soares/v1';
+function seed(){
+  const p={id:uid(),nome:'Exemplo (pode apagar)',criado:Date.now(),rooms:[],meds:[]};
+  const sala=mkRoom('Sala'); sala.walls=[{len:4.2,turn:90},{len:3.6,turn:90}]; sala.h=2.8;
+  sala.ab=[{tipo:'Porta',w:0.8,hh:2.1,q:1},{tipo:'Janela',w:1.5,hh:1.2,q:1}];
+  const coz=mkRoom('Cozinha'); coz.walls=[{len:3.0,turn:90},{len:2.8,turn:90}]; coz.h=2.8; coz.x=4.2;
+  const va=mkRoom('Varanda','livre');
+  va.walls=[{len:4,turn:90},{len:3,turn:90},{len:1.5,turn:90},{len:1.2,turn:-90},{len:2.5,turn:90},{len:1.8,turn:90}];
+  va.h=2.6; va.y=3.6;
+  p.rooms=[sala,coz,va];
+  return {projects:[p],cur:p.id,set:{}};
+}
+// Rodando pelo TrenaSoares.exe (servidor local): dados também vão para Documentos\Trena Soares\dados.json
+const DESKTOP=location.hostname==='127.0.0.1'&&location.port==='47811';
+function api(path,opt){opt=Object.assign({},opt||{}); opt.headers=Object.assign({'X-Trena':'1'},opt.headers||{}); return fetch(path,opt);}
+function normDB(d){
+  if(!d||!Array.isArray(d.projects)||!d.projects.length) d=seed();
+  d.set=Object.assign({dedupe:true,auto:true,vib:true,uuids:[],rule:null,ruleSigs:[]},d.set||{});
+  return d;
+}
+let DB=null;
+try{DB=JSON.parse(localStorage.getItem(KEY));}catch(e){}
+DB=normDB(DB);
+let saveT=null, diskT=null, diskFail=false;
+function save(){
+  DB.savedAt=Date.now();
+  clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}},150);
+  if(DESKTOP){clearTimeout(diskT);diskT=setTimeout(saveDisk,500);}
+}
+async function saveDisk(){
+  try{
+    const r=await api('/api/dados',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(DB)});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    if(diskFail){diskFail=false; toast('Salvando no computador de novo');}
+  }catch(e){ if(!diskFail){diskFail=true; toast('Não consegui salvar no computador. Feche e abra o Trena Soares de novo.');} }
+}
+async function loadDisk(){
+  try{
+    const r=await api('/api/dados');
+    if(r.status===200){
+      const d=await r.json();
+      if(d&&Array.isArray(d.projects)&&d.projects.length&&(d.savedAt||0)>=(DB.savedAt||0)){DB=normDB(d); try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}}
+      else saveDisk();
+    } else saveDisk();
+  }catch(e){}
+}
+const P=()=>DB.projects.find(p=>p.id===DB.cur)||DB.projects[0];
+const roomById=id=>P().rooms.find(r=>r.id===id);
+const UI={tab:'plan',room:null,target:null,last:null};
+function resetUI(){
+  const p=P(); DB.cur=p.id;
+  UI.room=p.rooms[0]?p.rooms[0].id:null; UI.target=null;
+  const m=p.meds[0]; UI.last=m?{v:m.v,t:m.t,src:m.src}:null;
+  view.fitted=false;
+}
+
+/* ================= campos e alvo ================= */
+function fieldsOf(r){
+  const f=[];
+  if(r.tipo==='ret') f.push({f:'w',i:0},{f:'w',i:1}); else r.walls.forEach((w,i)=>f.push({f:'w',i}));
+  f.push({f:'h'});
+  (r.ab||[]).forEach((a,i)=>f.push({f:'ow',i},{f:'oh',i}));
+  return f;
+}
+function getVal(r,t){
+  if(t.f==='w') return r.walls[t.i]?r.walls[t.i].len:null;
+  if(t.f==='h') return r.h;
+  const a=r.ab[t.i]; if(!a) return null; return t.f==='ow'?a.w:a.hh;
+}
+function setVal(r,t,v){
+  if(t.f==='w'){if(r.walls[t.i]) r.walls[t.i].len=v;}
+  else if(t.f==='h') r.h=v;
+  else{const a=r.ab[t.i]; if(a){if(t.f==='ow')a.w=v; else a.hh=v;}}
+}
+function fieldLabel(r,t){
+  if(t.f==='w') return r.tipo==='ret'?(t.i===0?'Largura':'Comprimento'):`Parede ${t.i+1}`;
+  if(t.f==='h') return 'Pé-direito';
+  const a=r.ab[t.i]; return `${a?a.tipo:'Abertura'} ${t.i+1} · ${t.f==='ow'?'largura':'altura'}`;
+}
+const iOf=t=>(t.i==null?-1:t.i);
+const sameT=(a,b)=>!!(a&&b&&a.room===b.room&&a.f===b.f&&iOf(a)===iOf(b));
+function advance(t){
+  const r=roomById(t.room); if(!r){UI.target=null;return;}
+  if(r.tipo==='livre'&&t.f==='w'&&t.i===r.walls.length-1){
+    const g=geom(r);
+    if(r.walls.length<2||g.gap>0.02){
+      r.walls.push({len:null,turn:r.walls[t.i].turn==null?90:r.walls[t.i].turn});
+      UI.target={room:r.id,f:'w',i:r.walls.length-1}; return;
+    }
+  }
+  const fs=fieldsOf(r); const idx=fs.findIndex(x=>x.f===t.f&&iOf(x)===iOf(t));
+  for(let k=idx+1;k<fs.length;k++){ if(!(getVal(r,fs[k])>0)){UI.target=Object.assign({room:r.id},fs[k]);return;} }
+  UI.target=null; toast(`${r.nome}: campos preenchidos`);
+}
+function applyToTarget(v){
+  const t=UI.target, r=t&&roomById(t.room); if(!r) return null;
+  setVal(r,t,v); const d=`${r.nome} · ${fieldLabel(r,t)}`; advance(t); UI.room=r.id; ensureVisible(r); return d;
+}
+function onMeasure(v,src){
+  v=Math.round(v*10000)/10000; const now=Date.now();
+  if(src==='trena'&&DB.set.dedupe&&UI.last&&UI.last.src==='trena'&&Math.abs(UI.last.v-v)<1e-6&&now-UI.last.t<700) return;
+  const dest=applyToTarget(v);
+  const p=P(); p.meds.unshift({id:uid(),v,t:now,src,dest});
+  if(p.meds.length>500) p.meds.length=500;
+  UI.last={v,t:now,src};
+  save(); flashLCD();
+  if(DB.set.vib&&navigator.vibrate){try{navigator.vibrate(dest?[35,40,35]:70);}catch(e){}}
+  if(!dest) toast('Medida guardada em Medidas. Toque num campo para usar a próxima.');
+  renderAll();
+}
+
+/* ================= interface geral ================= */
+function toast(msg){
+  const t=$('#toast'); t.textContent=msg; t.hidden=false;
+  clearTimeout(toast.t); toast.t=setTimeout(()=>{t.hidden=true;},2800);
+}
+function flashLCD(){const l=$('#lcd');l.classList.remove('flash');void l.offsetWidth;l.classList.add('flash');}
+const SHEET={};
+function openSheet(html){$('#sheet').innerHTML=html;$('#sheetWrap').hidden=false;}
+function closeSheet(){$('#sheetWrap').hidden=true;$('#sheet').innerHTML='';for(const k in SHEET) delete SHEET[k];}
+function openConfirm(title,msg,ok,fn){
+  openSheet(`<h2>${esc(title)}</h2><p>${esc(msg)}</p><div class="sheet-row"><button class="btn" data-act="closeSheet">Cancelar</button><button class="btn laser" data-act="confirmOk">${esc(ok)}</button></div>`);
+  SHEET.fn=fn;
+}
+function openEntry(o){
+  const num=o.kind!=='text';
+  openSheet(`<h2>${esc(o.title)}</h2>${o.sub?`<p class="muted">${esc(o.sub)}</p>`:''}
+    <form id="entryForm" class="stack" style="margin:0;max-width:none">
+      <div class="entry-in"><input id="entryInp" class="${num?'':'txt'}" ${num?'inputmode="decimal"':''} autocomplete="off" value="${esc(o.value==null?'':o.value)}" placeholder="${num?'0,000':''}">${o.unit!==''?`<span>${esc(o.unit||'m')}</span>`:''}</div>
+      <div class="sheet-row">${o.onClear?'<button type="button" class="btn" data-act="entryClear">Limpar</button>':''}<button type="button" class="btn" data-act="closeSheet">Cancelar</button><button type="submit" class="btn primary">${esc(o.ok||'Salvar')}</button></div>
+    </form>`);
+  SHEET.clear=o.onClear;
+  $('#entryForm').addEventListener('submit',e=>{
+    e.preventDefault(); const raw=$('#entryInp').value;
+    if(num){const v=parseNum(raw); if(!isFinite(v)||(o.positive!==false&&!(v>0))){$('#entryInp').classList.add('bad');return;} closeSheet(); o.onOk(v);}
+    else{closeSheet(); o.onOk(raw.trim());}
+  });
+  setTimeout(()=>{const i=$('#entryInp'); if(i){i.focus();i.select();}},60);
+}
+// Tela grande: a planta fica sempre visível e o painel da direita mostra Cômodo, Medidas ou Trena
+const mqWide=window.matchMedia('(min-width:980px)');
+const isWide=()=>mqWide.matches;
+const curSide=()=>isWide()&&UI.tab==='plan'?'room':UI.tab;
+const planShown=()=>isWide()||UI.tab==='plan';
+function renderSide(){const s=curSide(); if(s==='room') renderRoom(); else if(s==='meas') renderMeas(); else if(s==='dev') renderDev();}
+function setTab(t){
+  UI.tab=t; const side=curSide(), wide=isWide();
+  $$('[data-panel]').forEach(p=>{p.hidden=!(p.dataset.panel===side||(wide&&p.dataset.panel==='plan'));});
+  $$('.tabs [data-tab]').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===side?'page':'false'));
+  if(planShown()) requestAnimationFrame(()=>{if(!view.fitted) fit(); renderPlan();});
+  renderSide();
+}
+mqWide.addEventListener('change',()=>{view.fitted=false; setTab(UI.tab);});
+function renderHeader(){
+  $('#pname').textContent=P().nome;
+  const n=P().meds.length, b=$('#measCount'); b.hidden=!n; b.textContent=n>99?'99+':n;
+}
+function renderReadout(){
+  const L=UI.last;
+  $('#lcdVal').textContent=L?nf(L.v):'0,000';
+  $('#lcdSrc').textContent=L?({trena:'Da trena',manual:'Digitada',simulado:'Simulada'}[L.src]||'Medida'):'Aguardando';
+  $('#lcdTime').textContent=L?hms(L.t):'';
+  const t=UI.target, r=t&&roomById(t.room), d=$('#destVal');
+  if(r){d.textContent=`${r.nome} · ${fieldLabel(r,t)}`;d.classList.add('on');}
+  else{d.textContent='Nenhum campo escolhido';d.classList.remove('on');}
+  $('#btnSkip').disabled=!r;
+}
+function renderAll(){
+  renderHeader(); renderReadout();
+  if(planShown()) queuePlan();
+  renderSide();
+  updatePlanTools();
+}
+
+/* ================= planta ================= */
+const view={s:50,ox:40,oy:40,fitted:false};
+const w2s=p=>({x:p.x*view.s+view.ox,y:p.y*view.s+view.oy});
+const r1=n=>Math.round(n*10)/10;
+function worldBBox(rooms){
+  let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity;
+  for(const r of rooms){for(const p of geom(r).pts){a=Math.min(a,p.x);b=Math.min(b,p.y);c=Math.max(c,p.x);d=Math.max(d,p.y);}}
+  return isFinite(a)?{x0:a,y0:b,x1:c,y1:d}:null;
+}
+function fit(){
+  const svg=$('#plan'); const W=svg.clientWidth||360, H=svg.clientHeight||420;
+  if(W<20||H<20) return;
+  const bb=worldBBox(P().rooms);
+  if(!bb){view.s=50;view.ox=W/2;view.oy=H/2;view.fitted=true;return;}
+  const bw=Math.max(bb.x1-bb.x0,1.5), bh=Math.max(bb.y1-bb.y0,1.5);
+  const padX=60, padT=56, padB=92;
+  view.s=clamp(Math.min((W-2*padX)/bw,(H-padT-padB)/bh),4,320);
+  view.ox=(W-(bb.x1-bb.x0)*view.s)/2-bb.x0*view.s;
+  view.oy=padT+((H-padT-padB)-(bb.y1-bb.y0)*view.s)/2-bb.y0*view.s;
+  view.fitted=true;
+}
+function ensureVisible(r){
+  if(!planShown()) {view.fitted=false; return;}
+  const svg=$('#plan'); const W=svg.clientWidth, H=svg.clientHeight; const g=geom(r);
+  if(g.pts.some(p=>{const s=w2s(p);return s.x<8||s.y<8||s.x>W-8||s.y>H-70;})) view.fitted=false;
+}
+function cotaSVG(A,B,nx,ny,txt,cls){
+  const dx=B.x-A.x, dy=B.y-A.y, L=Math.hypot(dx,dy); if(L<14) return '';
+  const ux=dx/L, uy=dy/L, o=15, e=4;
+  const a={x:A.x+nx*o,y:A.y+ny*o}, b={x:B.x+nx*o,y:B.y+ny*o};
+  const tx=(ux+nx)*2.9, ty=(uy+ny)*2.9;
+  let s=`<path class="dim ${cls}" d="M${r1(A.x+nx*4)} ${r1(A.y+ny*4)}L${r1(a.x+nx*e)} ${r1(a.y+ny*e)}M${r1(B.x+nx*4)} ${r1(B.y+ny*4)}L${r1(b.x+nx*e)} ${r1(b.y+ny*e)}M${r1(a.x)} ${r1(a.y)}L${r1(b.x)} ${r1(b.y)}M${r1(a.x-tx)} ${r1(a.y-ty)}L${r1(a.x+tx)} ${r1(a.y+ty)}M${r1(b.x-tx)} ${r1(b.y-ty)}L${r1(b.x+tx)} ${r1(b.y+ty)}"/>`;
+  if(L>txt.length*6.6+8){
+    let ang=Math.atan2(dy,dx)/RAD; if(ang>90)ang-=180; if(ang<=-90)ang+=180;
+    const mx=r1((a.x+b.x)/2+nx*10), my=r1((a.y+b.y)/2+ny*10);
+    s+=`<text class="dimt ${cls}" x="${mx}" y="${my}" transform="rotate(${ang.toFixed(1)} ${mx} ${my})" text-anchor="middle" dominant-baseline="central">${esc(txt)}</text>`;
+  }
+  return s;
+}
+function planMarkup(rooms,W,H,opt){
+  opt=opt||{}; let grid='', fills='', walls='', over='';
+  if(!opt.noGrid){
+    const step=view.s>=90?0.5:view.s>=30?1:view.s>=10?5:10; let gmin='',gmaj='';
+    const x0=-view.ox/view.s, x1=(W-view.ox)/view.s, y0=-view.oy/view.s, y1=(H-view.oy)/view.s;
+    for(let i=Math.floor(x0/step);i*step<=x1;i++){const X=r1(i*step*view.s+view.ox); if(i%5===0) gmaj+=`M${X} 0V${H}`; else gmin+=`M${X} 0V${H}`;}
+    for(let i=Math.floor(y0/step);i*step<=y1;i++){const Y=r1(i*step*view.s+view.oy); if(i%5===0) gmaj+=`M0 ${Y}H${W}`; else gmin+=`M0 ${Y}H${W}`;}
+    grid=`<path class="gmin" d="${gmin}"/><path class="gmaj" d="${gmaj}"/>`;
+  }
+  const ordered=rooms.slice().sort((a,b)=>(a.id===opt.sel)-(b.id===opt.sel));
+  const polys=new Map(rooms.map(r=>[r.id,geom(r).pts])), probe=24/view.s;
+  for(const r of ordered){
+    const g=geom(r), sel=r.id===opt.sel, S=g.pts.map(w2s), ptsStr=S.map(p=>`${r1(p.x)},${r1(p.y)}`).join(' ');
+    const others=rooms.filter(o=>o.id!==r.id).map(o=>polys.get(o.id));
+    if(S.length>=3) fills+=`<polygon class="rfill${sel?' sel':''}" data-room="${r.id}" points="${ptsStr}"/>`;
+    let d='';
+    for(const s of g.segs){const a=w2s(s.a),b=w2s(s.b); d+=`M${r1(a.x)} ${r1(a.y)}L${r1(b.x)} ${r1(b.y)}`;}
+    if(d){ walls+=`<path class="wall-l${sel?' sel':''}" d="${d}"/>`; if(!opt.exp) walls+=`<path class="rhit" data-room="${r.id}" d="${d}"/>`; }
+    if(g.close){const a=w2s(g.close.a),b=w2s(g.close.b); walls+=`<path class="closure" d="M${r1(a.x)} ${r1(a.y)}L${r1(b.x)} ${r1(b.y)}"/>`;}
+    // parede compartilhada: só o cômodo selecionado mostra a cota (do lado de dentro)
+    const inside=sel||opt.exp;
+    for(const s of g.segs){const n=cotaN(s.a,s.b,g,others,probe,inside); if(n) over+=cotaSVG(w2s(s.a),w2s(s.b),n.nx,n.ny,nf(s.len,2),'');}
+    if(g.close&&g.close.len>0.02){const n=cotaN(g.close.a,g.close.b,g,others,probe,inside); if(n) over+=cotaSVG(w2s(g.close.a),w2s(g.close.b),n.nx,n.ny,'≈'+nf(g.close.len,2),'cl');}
+    const C=w2s(g.c);
+    if(!g.complete&&!opt.exp){const O=w2s({x:r.x||0,y:r.y||0}); over+=`<circle class="origin" cx="${r1(O.x)}" cy="${r1(O.y)}" r="4"/>`; if(!g.nseg) over+=`<circle class="rhit" data-room="${r.id}" cx="${r1(O.x)}" cy="${r1(O.y)}" r="2"/>`;}
+    const lblY=g.nseg?C.y:C.y-14;
+    over+=`<text class="rname" x="${r1(C.x)}" y="${r1(lblY-2)}" text-anchor="middle">${esc(r.nome)}</text>`;
+    if(g.area>0) over+=`<text class="rarea" x="${r1(C.x)}" y="${r1(lblY+14)}" text-anchor="middle">${nf(g.area,2)} m²</text>`;
+    const t=UI.target;
+    if(!opt.exp&&t&&t.room===r.id&&t.f==='w'&&t.i===g.nseg&&(r.tipo!=='ret'||t.i<2)){
+      const A=w2s(g.next), ux=Math.cos(g.next.hd), uy=Math.sin(g.next.hd), L=clamp(1.2*view.s,42,120);
+      const B={x:A.x+ux*L,y:A.y+uy*L}, hx=-uy, hy=ux;
+      over+=`<path class="nextl" d="M${r1(A.x)} ${r1(A.y)}L${r1(B.x)} ${r1(B.y)}"/><polygon class="nexth" points="${r1(B.x+ux*8)},${r1(B.y+uy*8)} ${r1(B.x+hx*5)},${r1(B.y+hy*5)} ${r1(B.x-hx*5)},${r1(B.y-hy*5)}"/>`;
+      over+=`<text class="nextt" x="${r1(B.x+ux*16+hx*12)}" y="${r1(B.y+uy*16+hy*12)}" text-anchor="middle" dominant-baseline="central">MEDIR</text>`;
+    }
+  }
+  let bar='';
+  if(!opt.noBar){
+    const L=[0.5,1,2,5,10,20,50].find(v=>v*view.s>=50)||50; const px=L*view.s, bx=opt.barX||16, by=opt.barY||24;
+    bar=`<path class="sbar" d="M${bx} ${by-5}V${by+5}M${bx} ${by}H${r1(bx+px)}M${r1(bx+px)} ${by-5}V${by+5}"/><text class="sbart" x="${r1(bx+px+6)}" y="${by+4}">${nf(L,L<1?1:0)} m</text>`;
+  }
+  let empty='';
+  if(!rooms.length&&!opt.exp) empty=`<text class="emptyt" x="${W/2}" y="${H/2-10}" text-anchor="middle">Nenhum cômodo ainda.</text><text class="emptyt" x="${W/2}" y="${H/2+14}" text-anchor="middle">Toque em + Cômodo para começar.</text>`;
+  return grid+fills+walls+over+bar+empty;
+}
+function renderPlan(){
+  const svg=$('#plan'); const W=svg.clientWidth, H=svg.clientHeight; if(!W||!H) return;
+  if(!view.fitted) fit();
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=planMarkup(P().rooms,W,H,{sel:UI.room});
+}
+let planQ=false;
+function queuePlan(){if(planQ) return; planQ=true; requestAnimationFrame(()=>{planQ=false; if(planShown()) renderPlan();});}
+function updatePlanTools(){
+  const r=roomById(UI.room);
+  $('#tEdit').disabled=!r; $('#tRot').disabled=!r;
+  $('#tEdit').textContent=r?`Editar ${r.nome}`:'Editar';
+}
+function snapRoom(r){
+  const others=P().rooms.filter(o=>o!==r); if(!others.length) return;
+  const g=geom(r), tol=12/view.s; let best=null;
+  for(const o of others){for(const q of geom(o).pts){for(const p of g.pts){const d=Math.hypot(q.x-p.x,q.y-p.y); if(d<tol&&(!best||d<best.d)) best={d,dx:q.x-p.x,dy:q.y-p.y};}}}
+  if(best){r.x+=best.dx;r.y+=best.dy;}
+}
+function rotateRoom(r){
+  const c0=geom(r).c; r.rot=((r.rot||0)+90)%360; const c1=geom(r).c;
+  r.x=(r.x||0)+c0.x-c1.x; r.y=(r.y||0)+c0.y-c1.y; save();
+}
+function placeNew(r){
+  const bb=worldBBox(P().rooms);
+  if(bb){r.x=Math.round((bb.x1+1.3)*100)/100; r.y=Math.round(bb.y0*100)/100;} else {r.x=0;r.y=0;}
+}
+function setupPlan(){
+  const svg=$('#plan'); const ptrs=new Map(); let drag=null, lastTap={id:null,t:0};
+  const pos=e=>{const b=svg.getBoundingClientRect();return {x:e.clientX-b.left,y:e.clientY-b.top};};
+  svg.addEventListener('pointerdown',e=>{
+    try{svg.setPointerCapture(e.pointerId);}catch(_){}
+    ptrs.set(e.pointerId,pos(e));
+    if(ptrs.size===2){
+      const [p1,p2]=[...ptrs.values()], m={x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2};
+      drag={mode:'pinch',d0:Math.hypot(p1.x-p2.x,p1.y-p2.y)||1,s0:view.s,wx:(m.x-view.ox)/view.s,wy:(m.y-view.oy)/view.s};
+      return;
+    }
+    if(ptrs.size>2) return;
+    const p=pos(e), hit=e.target.closest&&e.target.closest('[data-room]');
+    const r=hit&&roomById(hit.dataset.room);
+    drag=r?{mode:'room',r,p0:p,rx:r.x||0,ry:r.y||0,moved:false}:{mode:'pan',p0:p,ox:view.ox,oy:view.oy,moved:false};
+  });
+  svg.addEventListener('pointermove',e=>{
+    if(!ptrs.has(e.pointerId)) return; const p=pos(e); ptrs.set(e.pointerId,p); if(!drag) return;
+    if(drag.mode==='pinch'){
+      if(ptrs.size<2) return;
+      const [p1,p2]=[...ptrs.values()], d=Math.hypot(p1.x-p2.x,p1.y-p2.y), m={x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2};
+      view.s=clamp(drag.s0*d/drag.d0,3,400); view.ox=m.x-drag.wx*view.s; view.oy=m.y-drag.wy*view.s; queuePlan(); return;
+    }
+    const dx=p.x-drag.p0.x, dy=p.y-drag.p0.y;
+    if(!drag.moved&&Math.hypot(dx,dy)<6) return; drag.moved=true;
+    if(drag.mode==='pan'){view.ox=drag.ox+dx;view.oy=drag.oy+dy;queuePlan();}
+    else{const r=drag.r; r.x=drag.rx+dx/view.s; r.y=drag.ry+dy/view.s; snapRoom(r); UI.room=r.id; queuePlan();}
+  });
+  const end=e=>{
+    ptrs.delete(e.pointerId); if(!drag) return;
+    if(drag.mode==='pinch'){ if(ptrs.size===1){const p=[...ptrs.values()][0]; drag={mode:'pan',p0:p,ox:view.ox,oy:view.oy,moved:true};} else if(!ptrs.size) drag=null; return; }
+    if(ptrs.size) return;
+    if(drag.mode==='room'){
+      const r=drag.r;
+      if(!drag.moved){
+        const now=Date.now();
+        if(lastTap.id===r.id&&now-lastTap.t<380){UI.room=r.id; setTab('room'); lastTap={id:null,t:0}; drag=null; return;}
+        lastTap={id:r.id,t:now}; UI.room=r.id; renderPlan(); updatePlanTools();
+      } else { r.x=Math.round(r.x*1000)/1000; r.y=Math.round(r.y*1000)/1000; save(); updatePlanTools(); }
+    }
+    drag=null;
+  };
+  svg.addEventListener('pointerup',end); svg.addEventListener('pointercancel',end);
+  svg.addEventListener('wheel',e=>{
+    e.preventDefault(); const p=pos(e), k=Math.exp(-e.deltaY*0.0015), s=clamp(view.s*k,3,400);
+    const wx=(p.x-view.ox)/view.s, wy=(p.y-view.oy)/view.s; view.s=s; view.ox=p.x-wx*s; view.oy=p.y-wy*s; queuePlan();
+  },{passive:false});
+  if('ResizeObserver' in window) new ResizeObserver(()=>{if(planShown()) renderPlan();}).observe(svg);
+  else window.addEventListener('resize',()=>{if(planShown()) renderPlan();});
+}
+
+/* ================= cômodo ================= */
+const TURNS=[[90,'Direita 90°'],[-90,'Esquerda 90°'],[45,'Direita 45°'],[-45,'Esquerda 45°'],[135,'Direita 135°'],[-135,'Esquerda 135°'],[0,'Reto']];
+function turnSelect(i,val){
+  const v=+val||0; let opts=TURNS.map(([a,l])=>`<option value="${a}"${a===v?' selected':''}>${l}</option>`).join('');
+  if(!TURNS.some(([a])=>a===v)) opts+=`<option value="${v}" selected>${v>0?'Direita':'Esquerda'} ${Math.abs(v)}°</option>`;
+  return `<select class="turn" data-act="turn" data-i="${i}" aria-label="Giro após a parede ${i+1}">${opts}<option value="c">Outro ângulo…</option></select>`;
+}
+function cell(r,t,unit){
+  const v=getVal(r,t), on=sameT(UI.target,Object.assign({room:r.id},t));
+  return `<button class="cell${on?' on':''}${v>0?' has':''}" data-act="cell" data-room="${r.id}" data-f="${t.f}" data-i="${t.i==null?'':t.i}" aria-pressed="${on}"><span class="cv">${v>0?nf(v):(on?'aguardando':'medir')}</span><span class="cu">${v>0?(unit||'m'):''}</span>${on?'<i class="beam"></i>':''}</button>`;
+}
+function curRoom(){const p=P(); let r=roomById(UI.room); if(!r&&p.rooms.length){r=p.rooms[0];UI.room=r.id;} return r;}
+function renderRoom(){
+  const p=P(), el=$('#p-room'), r=curRoom();
+  if(!r){el.innerHTML=`<div class="stack"><div class="empty"><p class="devname">Nenhum cômodo</p><p class="muted">Crie o primeiro cômodo e meça as paredes com a trena.</p><button class="btn primary" data-act="newRoom">+ Novo cômodo</button></div></div>`;return;}
+  const T=totals(r), g=T.g;
+  const chips=p.rooms.map(x=>`<button class="chip${x.id===r.id?' on':''}" data-act="pick" data-id="${x.id}">${esc(x.nome)}</button>`).join('')+`<button class="chip add" data-act="newRoom">+ Novo</button>`;
+  let walls='';
+  if(r.tipo==='ret'){
+    walls=`<div class="mrow"><span class="ml">Largura</span>${cell(r,{f:'w',i:0})}</div><div class="mrow"><span class="ml">Comprimento</span>${cell(r,{f:'w',i:1})}</div>`;
+  } else {
+    walls=`<div class="walls">${r.walls.map((w,i)=>`<div class="wall"><span class="wn">P${i+1}</span>${cell(r,{f:'w',i})}${turnSelect(i,w.turn)}<button class="x" data-act="delWall" data-i="${i}" aria-label="Remover parede ${i+1}">×</button></div>`).join('')}</div>
+      <div class="btnrow"><button class="btn" data-act="addWall">+ Parede</button><button class="btn" data-act="closeHere">Fechar aqui</button></div>
+      <p class="hint">Meça as paredes em sequência, andando pelo cômodo. O giro diz para onde vai a próxima parede. Se faltar uma, “Fechar aqui” calcula o trecho que falta.</p>`;
+  }
+  const abs=(r.ab||[]).map((a,i)=>`<div class="ab">
+      <select data-act="abTipo" data-i="${i}" aria-label="Tipo da abertura ${i+1}">${['Porta','Janela','Vão','Outro'].map(n=>`<option${n===a.tipo?' selected':''}>${n}</option>`).join('')}</select>
+      <div class="abq"><label>qtd <input type="number" min="1" step="1" inputmode="numeric" data-act="abQ" data-i="${i}" value="${a.q||1}" id="abq-${r.id}-${i}"></label><button class="x" data-act="delOpen" data-i="${i}" aria-label="Remover abertura">×</button></div>
+      <div><small>largura</small>${cell(r,{f:'ow',i})}</div><div><small>altura</small>${cell(r,{f:'oh',i})}</div>
+    </div>`).join('');
+  let note='';
+  if(r.tipo==='livre'&&g.close&&g.close.len>0.004){
+    const big=g.close.len>0.02;
+    note=`<div class="note${big?' warn':''}">Trecho de fechamento calculado: <b>${nf(g.close.len)} m</b>.${big?' Se você mediu todas as paredes, esse é o erro de fechamento. Confira as medidas e os giros.':''}</div>`;
+  }
+  el.innerHTML=`<div class="stack">
+    <div class="chips">${chips}</div>
+    <div class="card">
+      <label class="fld"><span>Nome do cômodo</span><input id="rName" value="${esc(r.nome)}" autocomplete="off"></label>
+      <div class="seg" role="group" aria-label="Formato"><button data-act="tipo" data-v="ret" class="${r.tipo==='ret'?'on':''}">Retangular</button><button data-act="tipo" data-v="livre" class="${r.tipo==='livre'?'on':''}">Formato livre</button></div>
+    </div>
+    <div class="card"><div class="cardhead"><h3 class="sec">Paredes</h3><span class="hint">toque e meça · toque de novo p/ digitar</span></div>${walls}${note}</div>
+    <div class="card"><h3 class="sec">Altura</h3><div class="mrow"><span class="ml">Pé-direito</span>${cell(r,{f:'h'})}</div></div>
+    <div class="card"><div class="cardhead"><h3 class="sec">Portas e janelas</h3><button class="btn" data-act="addOpen">+ Abertura</button></div>${abs||'<p class="hint">Opcional. Entram como desconto na área de parede (pintura, revestimento).</p>'}</div>
+    <div class="card"><h3 class="sec">Resultado</h3>
+      <dl class="res">
+        <div class="big"><dt>Área de piso</dt><dd>${nf(T.piso,2)} <small>m²</small></dd></div>
+        <div class="big"><dt>Perímetro</dt><dd>${nf(T.perim,2)} <small>m</small></dd></div>
+        <div><dt>Paredes (bruta)</dt><dd>${T.bruta!=null?nf(T.bruta,2):'—'} <small>m²</small></dd></div>
+        <div><dt>Aberturas</dt><dd>${nf(T.ab,2)} <small>m²</small></dd></div>
+        <div><dt>Paredes (líquida)</dt><dd>${T.liq!=null?nf(T.liq,2):'—'} <small>m²</small></dd></div>
+        <div><dt>Volume</dt><dd>${T.vol!=null?nf(T.vol,2):'—'} <small>m³</small></dd></div>
+      </dl>
+    </div>
+    <div class="btnrow"><button class="btn" data-act="viewPlan">Ver na planta</button><button class="btn" data-act="rotRoom">Girar 90°</button><button class="btn" data-act="dupRoom">Duplicar</button><button class="btn danger" data-act="delRoom">Excluir</button></div>
+  </div>`;
+}
+
+/* ================= medidas ================= */
+function renderMeas(){
+  const p=P(), el=$('#p-meas'), today=new Date().toDateString();
+  if(!p.meds.length){el.innerHTML=`<div class="stack"><div class="empty"><p class="devname">Sem medidas</p><p class="muted">Tudo que a trena mandar fica aqui, mesmo sem campo escolhido. Use “Simular” no topo para testar.</p></div></div>`;return;}
+  const src={trena:'trena',manual:'digitada',simulado:'simulada'};
+  el.innerHTML=`<div class="stack"><div class="cardhead"><h3 class="sec">${p.meds.length} medidas · ${esc(p.nome)}</h3><button class="btn danger" data-act="clearMeds">Limpar</button></div>
+  <ul class="mlist">${p.meds.map(m=>{const d=new Date(m.t);const when=d.toDateString()===today?hms(m.t):d.toLocaleDateString('pt-BR')+' '+hms(m.t);
+    return `<li><div class="mv">${nf(m.v)} <small>m</small></div><div class="mm">${when} · ${src[m.src]||m.src} · ${m.dest?esc(m.dest):'não usada'}</div>
+    <div class="mb"><button class="btn" data-act="useMed" data-id="${m.id}" ${UI.target?'':'disabled'} title="Lança no campo ativo">Usar</button><button class="btn" data-act="copyMed" data-id="${m.id}">Copiar</button><button class="x" data-act="delMed" data-id="${m.id}" aria-label="Apagar">×</button></div></li>`;}).join('')}</ul></div>`;
+}
+
+/* ================= Bluetooth ================= */
+const s16=h=>`0000${h}-0000-1000-8000-00805f9b34fb`;
+const SVC=[...['ffe0','ffe5','fff0','ffb0','ffc0','ffd0','ff00','ff10','ff12','ffa0','fee7','ae30','ae00','18f0','180a','180f'].map(s16),
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e','49535343-fe7d-4ae5-8fa9-9fafd205e455','0000fff0-0000-1000-8000-00805f9b34fc',
+  'd973f2e0-b19e-11e2-9e96-0800200c9a66','569a1101-b87f-490c-92cb-11ba5ea5167c',
+  '3ab10100-f831-4395-b29d-570977d5bf94','02a6c0d0-0451-4000-b000-fb3210111989',...TUYA.SERVICES];
+const allServices=()=>[...new Set([...SVC,...(DB.set.uuids||[])])];
+const BT={device:null,server:null,tree:[],chars:[],packets:[],lines:[],tbuf:{},tt:{},info:{},busy:false,known:[],
+  tuyaChars:null,tuya:null,tuyaState:'',tuyaErr:'',tuyaInfo:null,dps:[],tuyaHint:false,cloud:null};
+let manualOff=false, reconnecting=false, wl=null;
+const btSupported=()=>!!(navigator.bluetooth&&navigator.bluetooth.requestDevice);
+const shortU=u=>{const m=/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i.exec(u);return m?m[1].toUpperCase():u.slice(0,8);};
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function btReason(){
+  if(!window.isSecureContext) return 'Abra o app por um endereço https:// (arquivo aberto direto do celular não libera o Bluetooth).';
+  if(isIOS) return 'No iPhone, Safari e Chrome não têm Bluetooth Web. Instale o navegador Bluefy (grátis na App Store) e abra este endereço nele.';
+  return 'Use o Google Chrome (Android, Windows, Mac) ou o Microsoft Edge.';
+}
+function setConn(state,txt){
+  const b=$('#btnConn'); b.dataset.state=state; BT.busy=state==='busy';
+  $('#connTxt').textContent=state==='off'?'Conectar trena':txt;
+  if(curSide()==='dev') renderDev();
+}
+function logEvt(msg){BT.packets.unshift({t:Date.now(),evt:msg}); if(BT.packets.length>120) BT.packets.length=120; updateConsole();}
+function withTimeout(pr,ms){return Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error('tempo esgotado')),ms))]);}
+async function keepAwake(on){
+  try{
+    if(on&&'wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen'); wl.addEventListener('release',()=>{wl=null;});}
+    else if(!on&&wl){await wl.release(); wl=null;}
+  }catch(e){}
+}
+async function btConnect(){
+  if(!btSupported()){setTab('dev'); toast('Bluetooth indisponível neste navegador'); return;}
+  let dev;
+  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:allServices()});}
+  catch(e){
+    if(/adapter|adaptador/i.test(e.message||'')) toast('Bluetooth do computador desligado ou sem adaptador. Ligue em Configurações > Bluetooth.');
+    else if(e.name==='NotFoundError') toast('Nenhuma trena escolhida');
+    else{toast(e.name==='SecurityError'?'Bluetooth bloqueado aqui. Abra o app direto no Chrome, por https.':'Erro: '+e.message); logEvt('Erro: '+e.message);}
+    return;
+  }
+  try{await attach(dev);}catch(e){setConn('off'); logEvt('Falha ao conectar: '+e.message); toast('Não conectou: '+e.message);}
+}
+async function attach(dev){
+  manualOff=false; BT.device=dev; BT.info={};
+  dev.removeEventListener('gattserverdisconnected',onDisc); dev.addEventListener('gattserverdisconnected',onDisc);
+  setConn('busy','Conectando…'); logEvt(`Conectando a ${dev.name||dev.id}`);
+  BT.server=await withTimeout(dev.gatt.connect(),15000);
+  await discover();
+  setConn('on',connLabel()); logEvt('Conectado'); keepAwake(true);
+  if(!BT.known.some(d=>d.id===dev.id)) BT.known.unshift(dev);
+  if(!BT.tuyaChars) toast(BT.chars.some(c=>c.live)?'Trena conectada. Pode medir.':'Conectada, mas sem canal de dados. Veja a aba Trena.');
+}
+function connLabel(){
+  const n=(BT.device&&BT.device.name)||'Trena';
+  if(!BT.tuyaChars) return n;
+  return n+({ok:' · pronta',handshake:' · liberando…',falta:' · falta a chave',erro:' · sem acesso'}[BT.tuyaState]||'');
+}
+function refreshConn(){if(BT.server&&BT.server.connected) setConn('on',connLabel()); else if(curSide()==='dev') renderDev();}
+async function startTuya(){
+  if(!BT.tuyaChars||!(BT.server&&BT.server.connected)) return;
+  if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
+  const cr=DB.set.tuya;
+  if(!cr||!cr.id||!cr.uuid||!cr.key){
+    BT.tuyaState='falta'; refreshConn();
+    logEvt('Trena Tuya conectada, mas falta a chave dela (quadro "Chave da trena").');
+    toast('A trena conectou, mas falta a chave dela. Preencha em "Chave da trena".'); setTab('dev'); return;
+  }
+  const w=BT.tuyaChars.w;
+  const write=async b=>{if(w.props.includes('writeWithoutResponse')&&w.c.writeValueWithoutResponse) await w.c.writeValueWithoutResponse(b); else await w.c.writeValue(b);};
+  const s=new TuyaSession(write,cr,{log:logEvt,onDP:onTuyaDP,onPayload:onTuyaPayload});
+  BT.tuya=s; BT.tuyaState='handshake'; BT.tuyaErr=''; refreshConn(); logEvt('Liberando a trena com a chave…');
+  try{
+    const info=await s.start(); if(BT.tuya!==s) return;
+    BT.tuyaState='ok'; BT.tuyaInfo=info;
+    logEvt(`Trena liberada (firmware ${info?info.fw:'?'}, protocolo ${info?info.proto:'?'}). Pode medir.`);
+    toast(DB.set.rule&&DB.set.rule.type==='tuyadp'?'Trena pronta. Pode medir.':'Trena liberada. Meça uma vez e ensine o valor do visor (aba Trena).');
+  }catch(e){
+    if(BT.tuya!==s) return;
+    BT.tuyaState='erro'; BT.tuyaErr=e.message; logEvt('Tuya: '+e.message);
+    toast('A trena não liberou: '+e.message);
+  }
+  refreshConn();
+}
+const DPTYPE=['raw','sim/não','valor','texto','opção','bits'];
+function onTuyaDP(list){
+  const rule=DB.set.rule, now=Date.now(); let used=false;
+  for(const dp of list){
+    BT.dps.unshift({t:now,id:dp.id,type:dp.type,value:dp.value});
+    const shown=dp.value instanceof Uint8Array?toHex(dp.value):String(dp.value);
+    let v=null;
+    if(rule&&rule.type==='tuyadp'&&rule.dp===dp.id&&typeof dp.value==='number') v=Math.round(dp.value*rule.scale*1e5)/1e5;
+    BT.packets.unshift({t:now,ch:'tuya',bytes:null,hex:`dado ${dp.id} (${DPTYPE[dp.type]||dp.type}) = ${shown}`,ascii:'',val:v,how:v!=null?'formato aprendido':(typeof dp.value==='number'?'ensine o valor do visor':'—')});
+    if(v!=null&&v>0&&v<300){onMeasure(v,'trena'); used=true;}
+  }
+  if(BT.dps.length>40) BT.dps.length=40;
+  if(BT.packets.length>120) BT.packets.length=120;
+  if(!used&&!(rule&&rule.type==='tuyadp')&&list.some(d=>typeof d.value==='number')&&!BT.tuyaHint){
+    BT.tuyaHint=true; toast('A trena mandou a medida. Digite o valor do visor em "Ensinar o formato" (aba Trena).');
+  }
+  updateConsole();
+}
+function onTuyaPayload(code,data){
+  if(code<0x8000) return;
+  BT.packets.unshift({t:Date.now(),ch:'tuya-raw',bytes:data,hex:`msg ${code.toString(16)} · ${toHex(data)}`,ascii:toAscii(data),val:null,how:'decifrado'});
+  const rule=DB.set.rule;
+  if(rule&&rule.ch==='tuya-raw'&&ruleMatches(rule,data)){const v=applyRule(rule,data); if(v!=null){BT.packets[0].val=v; BT.packets[0].how='formato aprendido'; onMeasure(v,'trena');}}
+  if(BT.packets.length>120) BT.packets.length=120;
+  updateConsole();
+}
+function saveTuya(cr,silent){
+  DB.set.tuya={id:String(cr.id||'').trim(),uuid:String(cr.uuid||'').trim(),key:String(cr.key||'').trim(),nome:cr.nome||''};
+  save();
+  [['tyId','id'],['tyUuid','uuid'],['tyKey','key']].forEach(([el,k])=>{const i=$('#'+el); if(i) i.value=DB.set.tuya[k];});
+  if(!silent) toast(BT.tuyaChars?'Chave salva. Liberando a trena…':'Chave salva. Agora conecte a trena.');
+  if(BT.tuyaChars) startTuya(); else renderDev();
+}
+async function tuyaCloudFetch(){
+  const accessId=$('#taId').value.trim(), accessSecret=$('#taSecret').value.trim(), regiao=$('#taReg').value;
+  if(!accessId||!accessSecret){toast('Preencha o Access ID e o Access Secret'); return;}
+  DB.set.tuyaConta={accessId,regiao}; save();
+  BT.cloud={loading:true}; renderDev();
+  try{
+    const r=await api('/api/tuya/dispositivos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accessId,accessSecret,regiao})});
+    const j=await r.json().catch(()=>({erro:'resposta inválida'}));
+    if(!r.ok) throw new Error(j.erro||('HTTP '+r.status));
+    BT.cloud={list:j.dispositivos||[]};
+    if(!BT.cloud.list.length) BT.cloud.msg='Nenhum aparelho na conta. Confira se vinculou o Smart Life ao projeto (Devices › Link App Account) e o data center.';
+  }catch(e){BT.cloud={msg:'Não deu certo: '+e.message};}
+  renderDev();
+}
+async function apiJSON(path,body){
+  const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({erro:'resposta inválida'}));
+  if(!r.ok) throw new Error(j.erro||('HTTP '+r.status));
+  return j;
+}
+const SL={st:'',qr:'',msg:'',list:null,conta:'',gen:0,timer:null,t0:0};
+function slStop(){clearTimeout(SL.timer); SL.timer=null; SL.gen++;}
+async function slStart(){
+  const inp=$('#slCode'); const codigo=(inp?inp.value:'').replace(/\s+/g,'');
+  if(!/^[A-Za-z0-9]{4,32}$/.test(codigo)){toast('Digite o Código do usuário do Smart Life'); return;}
+  DB.set.slCode=codigo; save();
+  slStop(); const gen=SL.gen;
+  Object.assign(SL,{st:'gerando',qr:'',msg:'',list:null,conta:''}); renderDev();
+  try{
+    const j=await apiJSON('/api/smartlife/qr',{codigo});
+    if(gen!==SL.gen) return;
+    Object.assign(SL,{st:'qr',qr:j.qr,t0:Date.now()}); renderDev();
+    const qb=$('.qrbox'); if(qb) qb.scrollIntoView({block:'center',behavior:'smooth'});
+    SL.timer=setTimeout(()=>slPoll(gen),3000);
+  }catch(e){if(gen!==SL.gen) return; Object.assign(SL,{st:'erro',msg:e.message}); renderDev();}
+}
+async function slPoll(gen){
+  if(gen!==SL.gen||SL.st!=='qr') return;
+  if(Date.now()-SL.t0>4*60*1000){
+    slStop(); Object.assign(SL,{st:'erro',qr:'',msg:'O QR expirou sem confirmação. Clique em Gerar QR de novo.'});
+    api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev(); return;
+  }
+  try{
+    const devId=(($('#tyId')||{}).value||(DB.set.tuya||{}).id||'').trim();
+    const j=await apiJSON('/api/smartlife/aguardar',{deviceId:devId});
+    if(gen!==SL.gen) return;
+    if(j.aguardando){SL.timer=setTimeout(()=>slPoll(gen),2500); return;}
+    Object.assign(SL,{st:'ok',qr:'',list:j.dispositivos||[],conta:j.conta||'',diag:j.diag||null,devId});
+    logEvt(`Smart Life: ${SL.list.length} aparelho(s) na conta`+(j.diag?` · casas: ${(j.diag.casas||[]).join(', ')||'nenhuma'} · por casa: ${(j.diag.porCasa||[]).join(', ')||'-'}${j.diag.direta?' · busca direta: '+j.diag.direta:''}`:''));
+    const prontos=SL.list.filter(d=>d.uuid&&d.local_key);
+    if(prontos.length===1){
+      const d=prontos[0];
+      saveTuya({id:d.id,uuid:d.uuid,key:d.local_key,nome:d.nome},true);
+      toast('Chave da trena salva: '+(d.nome||d.id));
+    }
+    renderDev();
+  }catch(e){if(gen!==SL.gen) return; slStop(); Object.assign(SL,{st:'erro',qr:'',msg:e.message}); renderDev();}
+}
+function slDiagHTML(){
+  const g=SL.diag; if(!g) return '';
+  const casas=(g.casas||[]).map((c,i)=>`“${esc(c)}” (${(g.porCasa||[])[i]??0} aparelho${((g.porCasa||[])[i]??0)===1?'':'s'})`).join(', ');
+  return `<br>Casas na conta: ${casas||'nenhuma'}.${SL.devId?`<br>Busca direta pela trena ${esc(SL.devId)}: ${esc(g.direta||'não feita')}.`:''}<br>Ou seja: o Smart Life mostra a trena no celular, mas ela não está registrada na nuvem desta conta.`;
+}
+function parseKeyLine(t){const m=String(t||'').match(/TRENA:([A-Za-z0-9]{6,40})\|([^|\s]{4,64})\|([^|\s]{6,64})/); return m?{id:m[1],uuid:m[2],key:m[3]}:null;}
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t); return true;}catch(e){}
+  try{const a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); const ok=document.execCommand('copy'); a.remove(); return ok;}catch(e){return false;}
+}
+function slListHTML(list,src){
+  return `<ul class="tylist">${list.map((d,i)=>`<li><div><b>${esc(d.nome||d.id)}</b><small>${esc([d.produto,d.casa,d.online?'online':'',d.id].filter(Boolean).join(' · '))}</small></div>${(DB.set.tuya||{}).id===d.id&&(DB.set.tuya||{}).key===d.local_key?'<span class="pill s-saved">Em uso</span>':`<button class="btn primary" data-act="tuyaUse" data-src="${src}" data-i="${i}" ${d.local_key&&d.uuid?'':'disabled'}>Usar</button>`}</li>`).join('')}</ul>`;
+}
+const handlers={};
+async function discover(){
+  BT.tree=[]; BT.chars=[]; let services=[];
+  try{services=await BT.server.getPrimaryServices();}catch(e){logEvt('Nenhum serviço conhecido: '+e.message);}
+  const dec=new TextDecoder();
+  for(const s of services){
+    const node={uuid:s.uuid,chars:[]}; let cs=[];
+    try{cs=await s.getCharacteristics();}catch(e){}
+    for(const c of cs){
+      const p=c.properties, props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
+      const info={uuid:c.uuid,props,c,live:false}; node.chars.push(info); BT.chars.push(info);
+      if(p.notify||p.indicate){
+        try{
+          if(!handlers[c.uuid]) handlers[c.uuid]=ev=>onPacket(c.uuid,ev.target.value);
+          c.addEventListener('characteristicvaluechanged',handlers[c.uuid]);
+          await c.startNotifications(); info.live=true;
+        }catch(e){info.err=e.message;}
+      }
+      if(p.read){
+        const u=shortU(c.uuid);
+        try{
+          if(u==='2A19'){const v=await c.readValue(); BT.info.batt=v.getUint8(0);}
+          else if(u==='2A24'||u==='2A29'||u==='2A26'){const v=await c.readValue(); BT.info[{'2A24':'model','2A29':'maker','2A26':'fw'}[u]]=dec.decode(v).replace(/\0/g,'').trim();}
+        }catch(e){}
+      }
+    }
+    BT.tree.push(node);
+  }
+  logEvt(`${services.length} serviço(s), ${BT.chars.filter(c=>c.live).length} canal(is) ouvindo`);
+  const nC=BT.chars.find(c=>TUYA.NOTIFY.includes(c.uuid)), wC=BT.chars.find(c=>TUYA.WRITE.includes(c.uuid));
+  if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
+  BT.tuyaChars=nC&&wC?{n:nC,w:wC}:null;
+  if(BT.tuyaChars){logEvt('Trena com Bluetooth Tuya (dados criptografados)'); startTuya();}
+  else if(!services.length&&/^TY/i.test((BT.device&&BT.device.name)||'')) logEvt('Trena Tuya sem serviços visíveis. Desconecte e procure de novo (a lista de serviços foi atualizada).');
+  if(curSide()==='dev') renderDev();
+}
+async function onDisc(){
+  BT.server=null; keepAwake(false); logEvt('Desconectado');
+  if(BT.tuya){BT.tuya.close(); BT.tuya=null;} if(BT.tuyaChars) BT.tuyaState='';
+  if(manualOff||!DB.set.auto||!BT.device||reconnecting){setConn('off'); return;}
+  reconnecting=true;
+  for(let k=1;k<=5;k++){
+    setConn('busy',`Reconectando ${k}/5…`); await sleep(700*k);
+    if(manualOff) break;
+    try{BT.server=await withTimeout(BT.device.gatt.connect(),10000); await discover(); setConn('on',connLabel()); keepAwake(true); if(!BT.tuyaChars) toast('Trena reconectada'); reconnecting=false; return;}catch(e){}
+  }
+  reconnecting=false; setConn('off'); toast('Trena desconectada');
+}
+function btDisconnect(){manualOff=true; try{BT.device&&BT.device.gatt.disconnect();}catch(e){} setConn('off');}
+function onPacket(uuid,dv){
+  const bytes=new Uint8Array(dv.buffer.slice(dv.byteOffset,dv.byteOffset+dv.byteLength));
+  const pk={t:Date.now(),ch:uuid,bytes,hex:toHex(bytes),ascii:toAscii(bytes),val:null,how:'desconhecido'};
+  if(BT.tuyaChars&&uuid===BT.tuyaChars.n.uuid){
+    pk.bytes=null; pk.how=BT.tuya?'cifrado (Tuya)':'cifrado · falta a chave';
+    BT.packets.unshift(pk); if(BT.packets.length>120) BT.packets.length=120;
+    if(BT.tuya) BT.tuya.onNotify(bytes);
+    updateConsole(); return;
+  }
+  BT.packets.unshift(pk); if(BT.packets.length>120) BT.packets.length=120;
+  const rule=DB.set.rule;
+  if(rule&&rule.ch===uuid&&ruleMatches(rule,bytes)){
+    const v=applyRule(rule,bytes);
+    if(v!=null){pk.val=v; pk.how='formato aprendido'; updateConsole(); onMeasure(v,'trena'); return;}
+  }
+  if(isTextual(bytes)){pk.how='texto'; onText(uuid,new TextDecoder().decode(bytes),pk);}
+  updateConsole();
+}
+function onText(uuid,str,pk){
+  BT.tbuf[uuid]=(BT.tbuf[uuid]||'')+str; clearTimeout(BT.tt[uuid]);
+  const parts=BT.tbuf[uuid].split(/[\r\n]+/); BT.tbuf[uuid]=parts.pop();
+  for(const ln of parts) if(ln.trim()) onLine(uuid,ln,pk);
+  if(BT.tbuf[uuid]) BT.tt[uuid]=setTimeout(()=>{const ln=BT.tbuf[uuid]; BT.tbuf[uuid]=''; if(ln.trim()) onLine(uuid,ln,pk);},160);
+}
+function onLine(uuid,ln,pk){
+  BT.lines.unshift({t:Date.now(),ch:uuid,text:ln}); if(BT.lines.length>20) BT.lines.length=20;
+  const rule=DB.set.rule; let v=null;
+  if(rule&&rule.type==='ascii'&&rule.ch===uuid){const nums=ln.match(NUMRE)||[]; if(nums[rule.nth]!=null) v=parseFloat(nums[rule.nth].replace(',','.'))*rule.scale;}
+  else v=parseTextMeasure(ln);
+  if(pk){pk.how=v!=null?'texto lido':'texto sem medida'; if(v!=null) pk.val=v;}
+  updateConsole();
+  if(v!=null&&v>0&&v<300) onMeasure(v,'trena');
+}
+function consoleHTML(){
+  const list=BT.packets.slice(0,60);
+  if(!list.length) return '<p class="muted small" style="padding:8px 0">Nada recebido ainda. Conecte a trena e faça uma medição: cada pacote aparece aqui.</p>';
+  return list.map(pk=>pk.evt?`<div class="pk evt"><span class="tm">${hms(pk.t)}</span><span class="hx">${esc(pk.evt)}</span></div>`:
+    `<div class="pk"><span class="tm">${hms(pk.t)}</span><span class="hx">${shortU(pk.ch)} · ${pk.hex}</span><span class="as">${esc(pk.ascii)}</span><span class="vl${pk.val==null?' unk':''}">${pk.val!=null?nf(pk.val)+' m · '+pk.how:pk.how}</span></div>`).join('');
+}
+function updateConsole(){if(curSide()!=='dev') return; const c=$('#console'); if(c) c.innerHTML=consoleHTML();}
+function treeHTML(){
+  return `<ul class="tree">${BT.tree.map(s=>`<li>serviço ${shortU(s.uuid)}<ul>${s.chars.map(c=>`<li>${shortU(c.uuid)}${c.props.map(p=>`<span class="tag${p==='notify'&&c.live?' live':''}">${p}</span>`).join('')}${c.live?' <span class="tag live">ouvindo</span>':''}${c.err?` <span class="tag">${esc(c.err)}</span>`:''}</li>`).join('')}</ul></li>`).join('')}</ul>`;
+}
+function renderDev(){
+  const el=$('#p-dev'); const keep={};
+  ['learnV','uuidIn','cmdHex','tyId','tyUuid','tyKey','taId','taSecret','taReg','slCode'].forEach(id=>{const i=$('#'+id); if(i) keep[id]=i.value;});
+  const openDet=new Set($$('#p-dev details[data-k]').filter(d=>d.open).map(d=>d.dataset.k));
+  const tz=DB.set.tuya||{}, conta=DB.set.tuyaConta||{}, cl=BT.cloud;
+  const tst=BT.tuyaChars?({falta:'Conectada · falta a chave',handshake:'Liberando…',ok:'Liberada · pode medir',erro:'Não liberou'}[BT.tuyaState]||'Desconectada'):(tz.key?'Chave salva':'');
+  const regs=[['us','Américas (Brasil)'],['ueaz','Américas Leste'],['eu','Europa Central'],['weaz','Europa Oeste'],['cn','China'],['in','Índia']];
+  const tuyaCard=`<div class="card">
+    <div class="cardhead"><h3 class="sec">Chave da trena (Tuya)</h3>${tst?`<span class="pill s-${BT.tuyaChars?(BT.tuyaState||'off'):'saved'}">${esc(tst)}</span>`:''}</div>
+    <p class="small">A D5T aparece como <b>TY</b>: usa o Bluetooth da Tuya, que é criptografado. Para ler as medidas, o app precisa de 3 dados da trena que ficam na sua conta Smart Life. Pega uma vez só; depois funciona sem internet.</p>
+    ${BT.tuyaState==='erro'?`<div class="note warn">${esc(BT.tuyaErr)}. Confira os 3 dados e se o Smart Life está fechado no celular.</div>`:''}
+    ${DESKTOP?`<details class="sub" data-k="sl" ${(!tz.key&&!openDet.size)||openDet.has('sl')||SL.st?'open':''}><summary>Pegar a chave pelo Smart Life (recomendado)</summary>
+      <ol class="small steps">
+        <li>No celular: Smart Life › <b>Eu</b> › engrenagem (Configurações) › <b>Conta e segurança</b> › <b>Código do usuário</b>.</li>
+        <li>Digite o código aqui e clique em <b>Gerar QR</b>.</li>
+        <li>No Smart Life, toque no ícone de leitura (canto de cima da aba Eu), leia o QR da tela e confirme. O celular pode mostrar “Home Assistant”: é o mesmo tipo de login, pode confirmar.</li>
+      </ol>
+      <form id="slForm" class="learn"><input id="slCode" class="inp" value="${esc(DB.set.slCode||'')}" placeholder="Código do usuário" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn laser" type="submit" ${SL.st==='gerando'?'disabled':''}>${SL.st==='gerando'?'Gerando…':(SL.st==='qr'?'Gerar outro':'Gerar QR')}</button></form>
+      ${SL.st==='qr'?`<div class="qrbox"><img src="${SL.qr}" alt="QR code para ler com o Smart Life"><div><b>Leia com o Smart Life</b><span class="small wait">Aguardando a confirmação no celular…</span><span class="hint">Vale por poucos minutos. O programa só lê a lista de aparelhos e encerra o acesso logo depois.</span><div class="btnrow"><button class="btn" type="button" data-act="slCancel">Cancelar</button></div></div></div>`:''}
+      ${SL.st==='erro'?`<div class="note warn">${esc(SL.msg)}</div>`:''}
+      ${SL.st==='ok'?(SL.list.length?`<p class="small">Conta ${esc(SL.conta||'Smart Life')}: ${SL.list.length} aparelho(s). ${SL.list.filter(d=>d.uuid&&d.local_key).length===1?'A chave já foi preenchida nos campos abaixo.':'Escolha a trena:'}</p>${slListHTML(SL.list,'sl')}`:`<div class="note warn"><b>Entrou na conta, mas a Tuya não mandou nenhum aparelho.</b> ${slDiagHTML()}</div>`):''}
+    </details>`:''}
+    ${DESKTOP?'':'<p class="hint">Já pegou a chave no PC? No TrenaSoares.exe clique em <b>Copiar para o celular</b>, mande para você mesmo (WhatsApp, e-mail) e cole a linha inteira no campo ID do dispositivo: os 3 campos se preenchem sozinhos.</p>'}
+    <form id="tuyaForm" class="tyform">
+      <label class="fld"><span>ID do dispositivo (Device ID)</span><input id="tyId" value="${esc(tz.id||'')}" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>UUID</span><input id="tyUuid" value="${esc(tz.uuid||'')}" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>Local Key</span><input id="tyKey" value="${esc(tz.key||'')}" autocomplete="off" spellcheck="false"></label>
+      <div class="btnrow"><button class="btn primary" type="submit">Salvar chave</button>${tz.key?`<button class="btn" type="button" data-act="tuyaCopy">${DESKTOP?'Copiar para o celular':'Copiar'}</button>`:''}${BT.tuyaChars&&tz.key?'<button class="btn" type="button" data-act="tuyaRetry">Liberar de novo</button>':''}${tz.key?'<button class="btn danger" type="button" data-act="tuyaClear">Apagar</button>':''}</div>
+    </form>
+    ${DESKTOP?`<details class="sub" data-k="cloud" ${openDet.has('cloud')?'open':''}><summary>Pelo site de desenvolvedor da Tuya (alternativa)</summary>
+      <p class="small">Use o Access ID e o Access Secret do seu projeto em iot.tuya.com. O segredo não fica salvo.</p>
+      <form id="tuyaCloud" class="tyform">
+        <label class="fld"><span>Access ID / Client ID</span><input id="taId" value="${esc(conta.accessId||'')}" autocomplete="off" spellcheck="false"></label>
+        <label class="fld"><span>Access Secret / Client Secret</span><input id="taSecret" type="password" autocomplete="off"></label>
+        <label class="fld"><span>Data center do projeto</span><select id="taReg" class="inp">${regs.map(([v,l])=>`<option value="${v}"${(conta.regiao||'us')===v?' selected':''}>${l}</option>`).join('')}</select></label>
+        <div class="btnrow"><button class="btn laser" type="submit" ${cl&&cl.loading?'disabled':''}>${cl&&cl.loading?'Buscando…':'Buscar minhas trenas'}</button></div>
+      </form>
+      ${cl&&cl.msg?`<div class="note warn">${esc(cl.msg)}</div>`:''}
+      ${cl&&cl.list&&cl.list.length?slListHTML(cl.list,'cloud'):''}
+    </details>`:''}
+    ${DESKTOP?'':`<details class="sub" data-k="how" ${openDet.has('how')?'open':''}><summary>Como conseguir os 3 dados (passo a passo)</summary><ol>
+      <li>Deixe a trena adicionada no app <b>Smart Life</b>. Não pareie com o ImageMeter: na D5T isso pode prender a trena nele.</li>
+      <li>No computador, crie uma conta grátis em <b>iot.tuya.com</b> (Tuya Developer Platform).</li>
+      <li>Cloud › Development › <b>Create Cloud Project</b>: Development Method “Smart Home”, Data Center <b>“Western America”</b> (contas do Brasil ficam aí).</li>
+      <li>Na tela de serviços, deixe autorizado o <b>IoT Core</b>.</li>
+      <li>Abra o projeto › <b>Devices</b> › <b>Link App Account</b> › Add App Account. No Smart Life: aba <b>Eu</b> › ícone de leitura no canto de cima › leia o QR code.</li>
+      <li>A trena aparece na lista. ${DESKTOP?'Copie o <b>Access ID</b> e o <b>Access Secret</b> (aba Overview do projeto) e use “Buscar automático” acima.':'Em Cloud › API Explorer › Device Management › “Query Device Details”, informe o Device ID e copie <b>id</b>, <b>uuid</b> e <b>local_key</b>.'}</li>
+      <li>Antes de conectar no app, <b>feche o Smart Life</b> no celular: a trena aceita um aparelho por vez.</li>
+      <li>Se remover a trena do Smart Life e adicionar de novo, a chave muda: busque outra vez.</li>
+    </ol></details>`}
+    ${DESKTOP?'<p class="hint">Antes de conectar a trena aqui, feche o Smart Life no celular: ela aceita um aparelho por vez. Se remover a trena do Smart Life e adicionar de novo, a chave muda: pegue outra vez.</p>':''}
+  </div>`;
+  const sup=btSupported(), on=!!(BT.server&&BT.server.connected), d=BT.device, rule=DB.set.rule;
+  const wr=BT.chars.filter(c=>c.props.includes('write')||c.props.includes('writeWithoutResponse'));
+  const meta=[on?'Conectada':(BT.busy?'Conectando…':'Desconectada'),BT.info.batt!=null?`bateria ${BT.info.batt}%`:'',BT.info.model||'',BT.info.fw?`firmware ${BT.info.fw}`:''].filter(Boolean).join(' · ');
+  el.innerHTML=`<div class="stack">
+  ${!sup?`<div class="note warn"><b>Este navegador não acessa Bluetooth.</b> ${esc(btReason())} Enquanto isso, dá para usar tudo digitando as medidas.</div>`:''}
+  <div class="card">
+    <h3 class="sec">Trena</h3>
+    <div><div class="devname">${esc(d&&d.name||'Nenhuma trena')}</div><div class="muted small">${esc(meta)}</div></div>
+    <div class="btnrow">${on?'<button class="btn" data-act="btOff">Desconectar</button>':`<button class="btn primary" data-act="btOn" ${sup&&!BT.busy?'':'disabled'}>Procurar trena</button>`}
+      ${!on&&BT.known.length&&!BT.busy?`<button class="btn" data-act="btKnown">Reconectar ${esc(BT.known[0].name||'última')}</button>`:''}</div>
+    <label class="chk"><input type="checkbox" id="set-auto" data-set="auto" ${DB.set.auto?'checked':''}> Reconectar sozinho se a conexão cair</label>
+    <label class="chk"><input type="checkbox" id="set-dedupe" data-set="dedupe" ${DB.set.dedupe?'checked':''}> Ignorar leitura repetida (mesmo valor em menos de 0,7 s)</label>
+    <label class="chk"><input type="checkbox" id="set-vib" data-set="vib" ${DB.set.vib?'checked':''}> Vibrar ao receber medida</label>
+  </div>
+  ${tuyaCard}
+  <div class="card">
+    <h3 class="sec">Ensinar o formato da trena</h3>
+    <p class="small">Uma vez só: meça algo com a trena, digite aqui o valor que está no visor e toque em Aprender. O app descobre qual dado é a distância. Faça duas vezes, com medidas diferentes, para confirmar.</p>
+    <form class="learn" id="learnForm"><input id="learnV" class="inp" inputmode="decimal" placeholder="ex.: 3,457" autocomplete="off"><span>m</span><button class="btn laser" type="submit">Aprender</button></form>
+    ${rule?`<div class="note"><b>Formato salvo:</b> ${esc(describeRule(rule))}<div class="btnrow" style="margin-top:8px"><button class="btn" data-act="forget">Apagar formato</button></div></div>`:'<p class="hint">Nenhum formato salvo. Se a trena mandar texto (ex.: “3.457m”), o app já lê sozinho.</p>'}
+  </div>
+  <div class="card">
+    <div class="cardhead"><h3 class="sec">Registro de dados</h3><div class="btnrow"><button class="btn" data-act="copyLog">Copiar</button><button class="btn" data-act="clearLog">Limpar</button></div></div>
+    <div class="console" id="console">${consoleHTML()}</div>
+  </div>
+  ${BT.tree.length?`<div class="card"><h3 class="sec">Serviços encontrados</h3>${treeHTML()}</div>`:''}
+  ${wr.length?`<div class="card"><h3 class="sec">Enviar comando</h3><p class="hint">Avançado: algumas trenas só mandam dados depois de um comando. Hex separado por espaço.</p>
+    <select id="cmdCh" class="inp">${wr.map(c=>`<option value="${c.uuid}">${shortU(c.uuid)} (${c.props.filter(p=>p.startsWith('write')).join(', ')})</option>`).join('')}</select>
+    <form class="learn" id="cmdForm"><input id="cmdHex" class="inp" placeholder="AA 55 01" autocomplete="off"><button class="btn" type="submit">Enviar</button></form></div>`:''}
+  <div class="card">
+    <h3 class="sec">UUIDs extras</h3>
+    <p class="small">Conectou e nada aparece no registro? Abra o app nRF Connect, conecte na trena, anote o UUID do serviço que tem “Notify” e adicione aqui. Depois toque em Procurar trena de novo.</p>
+    <form class="learn" id="uuidForm"><input id="uuidIn" class="inp" placeholder="ffe0 ou 128 bits" autocomplete="off"><button class="btn" type="submit">Adicionar</button></form>
+    ${(DB.set.uuids||[]).length?`<div class="uuids">${DB.set.uuids.map((u,i)=>`<div><span>${u}</span><button class="x" data-act="delUuid" data-i="${i}" aria-label="Remover">×</button></div>`).join('')}</div>`:''}
+  </div>
+  <details class="card"><summary>Como conectar a D5T</summary><ol>
+    <li>Preencha a <b>Chave da trena</b> (uma vez só).</li>
+    <li>Ligue a trena. O Bluetooth dela liga junto; o ícone pisca enquanto não conecta.</li>
+    <li>Feche o app Smart Life no celular. A trena aceita um aparelho por vez.</li>
+    <li>Clique em <b>Conectar trena</b> e escolha <b>TY</b> na lista.</li>
+    <li>Espere “Liberada · pode medir”. Escolha um campo (fica vermelho) e aperte o botão de medir da trena.</li>
+    <li>Na primeira medida, use <b>Ensinar o formato</b> com o valor do visor.</li>
+    <li>Android: Chrome. iPhone: navegador Bluefy. Computador: o programa TrenaSoares.exe, Chrome ou Edge.</li>
+  </ol></details>
+  </div>`;
+  for(const id in keep){const i=$('#'+id); if(i) i.value=keep[id];}
+  $('#learnForm').addEventListener('submit',e=>{e.preventDefault(); doLearn();});
+  $('#uuidForm').addEventListener('submit',e=>{e.preventDefault(); addUuid();});
+  const cf=$('#cmdForm'); if(cf) cf.addEventListener('submit',e=>{e.preventDefault(); sendCmd();});
+  $('#tyId').addEventListener('paste',e=>{
+    const k=parseKeyLine((e.clipboardData||window.clipboardData).getData('text'));
+    if(!k) return; e.preventDefault(); saveTuya({...k,nome:(DB.set.tuya||{}).nome}); toast('Chave colada e salva');
+  });
+  $('#tuyaForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const pk=parseKeyLine($('#tyId').value); if(pk){saveTuya({...pk,nome:(DB.set.tuya||{}).nome}); toast('Chave salva'); return;}
+    const cr={id:$('#tyId').value,uuid:$('#tyUuid').value,key:$('#tyKey').value,nome:(DB.set.tuya||{}).nome};
+    if(!cr.id.trim()||!cr.uuid.trim()||cr.key.trim().length<6){toast('Preencha os 3 dados (a Local Key tem pelo menos 6 caracteres)'); return;}
+    if(/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(cr.uuid.trim())){toast('Isso é o MAC da trena, não o UUID. Use “Pegar a chave pelo Smart Life”.'); return;}
+    saveTuya(cr);
+  });
+  const tc=$('#tuyaCloud'); if(tc) tc.addEventListener('submit',e=>{e.preventDefault(); tuyaCloudFetch();});
+  const sf=$('#slForm'); if(sf) sf.addEventListener('submit',e=>{e.preventDefault(); slStart();});
+}
+function doLearn(){
+  const V=parseNum($('#learnV').value);
+  if(!(V>0)){toast('Digite o valor que aparece no visor'); return;}
+  const cands=learnFormat(V,BT.packets.filter(p=>p.bytes),BT.lines,BT.dps);
+  if(!cands.length){toast(`Não achei ${nf(V)} m nos últimos dados. Meça de novo e tente.`); return;}
+  const prev=new Set(DB.set.ruleSigs||[]);
+  let pick=cands.find(c=>prev.has(ruleSig(c.rule))), confirmed=!!pick;
+  if(!pick) pick=cands[0];
+  DB.set.rule=Object.assign({},pick.rule,{confirmed});
+  DB.set.ruleSigs=cands.map(c=>ruleSig(c.rule)).slice(0,200);
+  save();
+  if(pick.pk&&pick.pk.val==null){pick.pk.val=V; pick.pk.how='formato aprendido'; onMeasure(V,'trena');}
+  else if(pick.dp&&!pick.dp.used){pick.dp.used=true; onMeasure(V,'trena');}
+  toast(confirmed?'Formato confirmado':'Formato aprendido. Faça mais uma medição e ensine de novo para confirmar.');
+  $('#learnV').value=''; renderDev();
+}
+function addUuid(){
+  let s=($('#uuidIn').value||'').trim().toLowerCase().replace(/^0x/,''); let u=null;
+  if(/^[0-9a-f]{4}$/.test(s)) u=s16(s);
+  else if(/^[0-9a-f]{8}$/.test(s)) u=`${s}-0000-1000-8000-00805f9b34fb`;
+  else if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) u=s;
+  if(!u){toast('UUID inválido. Use 4 dígitos (ex.: ffe0) ou o formato completo.'); return;}
+  if(!DB.set.uuids.includes(u)) DB.set.uuids.push(u);
+  save(); $('#uuidIn').value=''; renderDev(); toast('Adicionado. Desconecte e procure a trena de novo.');
+}
+async function sendCmd(){
+  const hex=($('#cmdHex').value||'').replace(/0x/gi,'').replace(/[^0-9a-f]/gi,'');
+  if(!hex||hex.length%2){toast('Hex inválido'); return;}
+  const bytes=new Uint8Array(hex.match(/../g).map(h=>parseInt(h,16)));
+  const info=BT.chars.find(c=>c.uuid===$('#cmdCh').value); if(!info) return;
+  try{
+    if(info.props.includes('writeWithoutResponse')&&info.c.writeValueWithoutResponse) await info.c.writeValueWithoutResponse(bytes);
+    else await info.c.writeValue(bytes);
+    logEvt(`Enviado para ${shortU(info.uuid)}: ${toHex(bytes)}`);
+  }catch(e){logEvt('Erro ao enviar: '+e.message); toast('Erro: '+e.message);}
+}
+function logText(){
+  const lines=[`Trena Soares — registro ${new Date().toLocaleString('pt-BR')}`,`Aparelho: ${BT.device&&BT.device.name||'—'} ${BT.info.model||''} ${BT.info.fw||''}`,`Formato salvo: ${DB.set.rule?describeRule(DB.set.rule):'nenhum'}`,
+    `Tuya: ${BT.tuyaChars?'sim':'não'} · estado ${BT.tuyaState||'—'}${BT.tuyaErr?' ('+BT.tuyaErr+')':''} · chave ${DB.set.tuya&&DB.set.tuya.key?'salva':'não salva'}${BT.tuyaInfo?` · firmware ${BT.tuyaInfo.fw} protocolo ${BT.tuyaInfo.proto}`:''}`,'Serviços:'];
+  for(const s of BT.tree){lines.push(`  ${s.uuid}`); for(const c of s.chars) lines.push(`    ${c.uuid} [${c.props.join(',')}]${c.live?' ouvindo':''}`);}
+  lines.push('','Pacotes (mais novo primeiro):');
+  for(const pk of BT.packets){lines.push(pk.evt?`${new Date(pk.t).toISOString()}  -- ${pk.evt}`:`${new Date(pk.t).toISOString()}  ${shortU(pk.ch)}  ${pk.hex}  |${pk.ascii}|  ${pk.val!=null?pk.val+' m':pk.how}`);}
+  return lines.join('\n');
+}
+async function copyText(text,okMsg){
+  try{await navigator.clipboard.writeText(text); toast(okMsg||'Copiado');}
+  catch(e){openSheet(`<h2>Copiar</h2><textarea class="logbox" readonly id="cpBox">${esc(text)}</textarea><div class="sheet-row"><button class="btn primary" data-act="closeSheet">Fechar</button></div>`); const b=$('#cpBox'); b.focus(); b.select();}
+}
+
+/* ================= exportações ================= */
+const EXPORT_CSS=`.rfill{fill:#EEF3F8}.wall-l{stroke:#15202A;stroke-width:4;fill:none;stroke-linecap:square}.closure{stroke:#6B7780;stroke-width:1.5;stroke-dasharray:6 5;fill:none}.dim{stroke:#1E5A8A;stroke-width:1;fill:none}.dim.cl{stroke:#6B7780}.dimt{fill:#1E5A8A;font-family:Arial,sans-serif;font-size:13px;font-weight:700}.dimt.cl{fill:#6B7780}.rname{fill:#15202A;font-family:Arial,sans-serif;font-size:15px;font-weight:700}.rarea{fill:#5B6873;font-family:Arial,sans-serif;font-size:13px}.sbar{stroke:#15202A;stroke-width:2;fill:none}.sbart{fill:#5B6873;font-family:Arial,sans-serif;font-size:12px}.ttl{fill:#15202A;font-family:Arial,sans-serif;font-size:20px;font-weight:700}.sub{fill:#5B6873;font-family:Arial,sans-serif;font-size:12px}`;
+function exportSVG(){
+  const p=P(), rooms=p.rooms, bb=worldBBox(rooms)||{x0:0,y0:0,x1:5,y1:5};
+  const s=100, pad=80, top=70, W=Math.ceil((bb.x1-bb.x0)*s+pad*2), H=Math.ceil((bb.y1-bb.y0)*s+pad*2+top);
+  const saved={s:view.s,ox:view.ox,oy:view.oy};
+  view.s=s; view.ox=pad-bb.x0*s; view.oy=pad+top-bb.y0*s;
+  const body=planMarkup(rooms,W,H,{noGrid:true,exp:true,barX:pad,barY:H-28});
+  Object.assign(view,saved);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><style>${EXPORT_CSS}</style><rect width="100%" height="100%" fill="#ffffff"/><text class="ttl" x="${pad}" y="40">${esc(p.nome)}</text><text class="sub" x="${pad}" y="60">Croqui de levantamento · medidas em metros · ${new Date().toLocaleDateString('pt-BR')}</text>${body}</svg>`;
+}
+async function download(name,data,mime){
+  const blob=data instanceof Blob?data:new Blob([data],{type:mime||'application/octet-stream'});
+  if(DESKTOP){
+    try{
+      const r=await api('/api/exportar?nome='+encodeURIComponent(name),{method:'POST',body:blob});
+      if(!r.ok) throw new Error(await r.text());
+      const j=await r.json(); toast(`${j.nome} salvo em Documentos › Trena Soares › Exportações`); return;
+    }catch(e){/* cai no download do navegador */}
+  }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href); a.remove();},1500);
+}
+async function shareOrDownload(blob,name,mime){
+  if(DESKTOP){download(name,blob,mime); return;}
+  try{const f=new File([blob],name,{type:mime}); if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name}); return;}}
+  catch(e){if(e&&e.name==='AbortError') return;}
+  download(name,blob);
+}
+function exportPNG(){
+  const svg=exportSVG(), url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'})), img=new Image();
+  img.onload=()=>{
+    const k=Math.min(2,8000/Math.max(img.width,img.height)), c=document.createElement('canvas');
+    c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+    const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.scale(k,k); x.drawImage(img,0,0);
+    URL.revokeObjectURL(url); c.toBlob(b=>b&&shareOrDownload(b,slug(P().nome)+'.png','image/png'),'image/png');
+  };
+  img.onerror=()=>toast('Não consegui gerar a imagem'); img.src=url;
+}
+function exportCSV(){
+  const p=P(), n2=v=>v==null?'':nf(v,2), n3=v=>v==null?'':nf(v,3);
+  const rows=[['Projeto',p.nome],['Gerado em',new Date().toLocaleString('pt-BR')],[],
+    ['Cômodo','Formato','Piso (m²)','Perímetro (m)','Pé-direito (m)','Paredes bruta (m²)','Aberturas (m²)','Paredes líquida (m²)','Volume (m³)']];
+  let tp=0,tl=0,tv=0;
+  for(const r of p.rooms){const T=totals(r); rows.push([r.nome,r.tipo==='ret'?'Retangular':'Livre',n2(T.piso),n2(T.perim),n2(T.h),n2(T.bruta),n2(T.ab),n2(T.liq),n2(T.vol)]); tp+=T.piso; tl+=T.liq||0; tv+=T.vol||0;}
+  rows.push(['TOTAL','',n2(tp),'','','','',n2(tl),n2(tv)],[],['Paredes'],['Cômodo','Parede','Comprimento (m)','Giro depois (°)']);
+  for(const r of p.rooms){
+    if(r.tipo==='ret'){rows.push([r.nome,'Largura',n3(r.walls[0]&&r.walls[0].len),'']); rows.push([r.nome,'Comprimento',n3(r.walls[1]&&r.walls[1].len),'']);}
+    else r.walls.forEach((w,i)=>rows.push([r.nome,`Parede ${i+1}`,n3(w.len),w.turn]));
+    (r.ab||[]).forEach((a,i)=>rows.push([r.nome,`${a.tipo} ${i+1} (${a.q||1}x)`,`${n3(a.w)} x ${n3(a.hh)}`,'']));
+  }
+  rows.push([],['Medições'],['Data','Hora','Valor (m)','Origem','Destino']);
+  for(const m of p.meds){const d=new Date(m.t); rows.push([d.toLocaleDateString('pt-BR'),hms(m.t),n3(m.v),m.src,m.dest||'']);}
+  const csv='﻿'+rows.map(r=>r.map(c=>{c=String(c==null?'':c); return /[;"\n]/.test(c)?`"${c.replace(/"/g,'""')}"`:c;}).join(';')).join('\r\n');
+  download(slug(p.nome)+'.csv',csv,'text/csv;charset=utf-8');
+}
+function doPrint(){
+  const p=P(); let rows='', tp=0;
+  for(const r of p.rooms){const T=totals(r); tp+=T.piso; rows+=`<tr><td>${esc(r.nome)}</td><td>${nf(T.piso,2)}</td><td>${nf(T.perim,2)}</td><td>${T.h?nf(T.h,2):'—'}</td><td>${T.liq!=null?nf(T.liq,2):'—'}</td><td>${T.vol!=null?nf(T.vol,2):'—'}</td></tr>`;}
+  $('#printArea').innerHTML=`<h1>${esc(p.nome)}</h1><p>Levantamento com trena laser · ${new Date().toLocaleDateString('pt-BR')}</p>${exportSVG()}
+    <table><thead><tr><th>Cômodo</th><th>Piso (m²)</th><th>Perímetro (m)</th><th>Pé-direito (m)</th><th>Paredes líq. (m²)</th><th>Volume (m³)</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th>Total</th><th>${nf(tp,2)}</th><th></th><th></th><th></th><th></th></tr></tfoot></table>`;
+  closeSheet(); setTimeout(()=>window.print(),120);
+}
+function backupJSON(){download(`trena-soares-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify({app:'trena-soares',versao:1,exportado:new Date().toISOString(),projects:DB.projects},null,1),'application/json');}
+function importJSON(file){
+  const fr=new FileReader();
+  fr.onload=()=>{
+    try{
+      const d=JSON.parse(fr.result); const ps=Array.isArray(d.projects)?d.projects:(d.rooms?[d]:[]);
+      if(!ps.length) throw new Error('vazio');
+      for(const p of ps){p.id=uid(); p.nome=p.nome||'Projeto importado'; p.rooms=(p.rooms||[]).map(r=>Object.assign(mkRoom(r.nome||'Cômodo',r.tipo==='livre'?'livre':'ret'),r,{id:uid()})); p.meds=Array.isArray(p.meds)?p.meds:[]; DB.projects.push(p);}
+      DB.cur=ps[ps.length-1].id; resetUI(); save(); closeSheet(); renderAll(); toast(`${ps.length} projeto(s) importado(s)`);
+    }catch(e){toast('Arquivo inválido');}
+  };
+  fr.readAsText(file);
+}
+
+/* ================= projetos ================= */
+let installEvt=null;
+function openProjects(){
+  openSheet(`<h2>Projetos</h2>
+  <ul class="plist">${DB.projects.map(p=>`<li><button class="pitem${p.id===DB.cur?' on':''}" data-act="openProj" data-id="${p.id}"><b>${esc(p.nome)}</b><small>${p.rooms.length} cômodo(s) · ${p.meds.length} medida(s)</small></button></li>`).join('')}</ul>
+  <div class="sheet-row"><button class="btn danger" data-act="delProj">Excluir</button><button class="btn" data-act="dupProj">Duplicar</button><button class="btn" data-act="renProj">Renomear</button><button class="btn primary" data-act="newProj">Novo projeto</button></div>
+  <div class="sheet-row"><label class="btn">Abrir backup<input type="file" id="impFile" accept=".json,application/json" hidden></label><button class="btn" data-act="backup">Salvar backup</button>${DESKTOP?'<button class="btn" data-act="abrirPasta">Abrir pasta</button>':(installEvt?'<button class="btn laser" data-act="install">Instalar app</button>':'')}</div>
+  <p class="hint">${DESKTOP?'Os projetos ficam salvos em Documentos › Trena Soares (arquivo dados.json, com cópia diária na pasta Backups).':'Os projetos ficam guardados neste aparelho. Faça backup de vez em quando.'}</p>`);
+}
+function cloneProject(p){
+  const c=JSON.parse(JSON.stringify(p)); c.id=uid(); c.nome=p.nome+' (cópia)'; c.criado=Date.now();
+  c.rooms.forEach(r=>{r.id=uid();}); return c;
+}
+
+/* ================= ações ================= */
+const ACT={
+  closeSheet, confirmOk(){const f=SHEET.fn; closeSheet(); if(f) f();},
+  entryClear(){const f=SHEET.clear; closeSheet(); if(f) f();},
+  cell(b){
+    const r=roomById(b.dataset.room); if(!r) return;
+    const t={room:r.id,f:b.dataset.f}; if(b.dataset.i!=='') t.i=+b.dataset.i;
+    if(sameT(UI.target,t)){
+      const cur=getVal(r,t);
+      openEntry({title:`${r.nome} · ${fieldLabel(r,t)}`,sub:'Digite o valor, ou feche e aperte o botão da trena.',value:cur>0?nf(cur):'',
+        onOk:v=>{setVal(r,t,v); advance(t); save(); renderAll();},
+        onClear:cur>0?()=>{setVal(r,t,null); save(); renderAll();}:null});
+    } else {UI.target=t; UI.room=r.id; renderAll();}
+  },
+  pick(b){UI.room=b.dataset.id; renderAll();},
+  newRoom(){
+    const names=['Sala','Cozinha','Quarto','Suíte','Banheiro','Área de serviço','Varanda','Garagem','Escritório','Corredor','Depósito','Loja'];
+    SHEET.tipo='ret';
+    openSheet(`<h2>Novo cômodo</h2>
+      <div class="seg" id="nrTipo"><button type="button" data-act="nrTipo" data-v="ret" class="on">Retangular</button><button type="button" data-act="nrTipo" data-v="livre">Formato livre</button></div>
+      <div class="chips wrap">${names.map(n=>`<button class="chip" data-act="mkRoom" data-n="${esc(n)}">${n}</button>`).join('')}</div>
+      <form class="learn" id="nrForm"><input id="nrName" class="inp" placeholder="Outro nome" autocomplete="off"><button class="btn primary" type="submit">Criar</button></form>`);
+    $('#nrForm').addEventListener('submit',e=>{e.preventDefault(); createRoom($('#nrName').value.trim()||`Cômodo ${P().rooms.length+1}`);});
+  },
+  nrTipo(b){SHEET.tipo=b.dataset.v; $$('#nrTipo button').forEach(x=>x.classList.toggle('on',x===b));},
+  mkRoom(b){createRoom(b.dataset.n);},
+  tipo(b){
+    const r=curRoom(), v=b.dataset.v; if(!r||r.tipo===v) return;
+    const L=r.walls[0]?r.walls[0].len:null, C=r.walls[1]?r.walls[1].len:null;
+    r.walls=v==='livre'?[{len:L,turn:90},{len:C,turn:90},{len:L,turn:90},{len:C,turn:90}]:[{len:L,turn:90},{len:C,turn:90}];
+    r.tipo=v; if(UI.target&&UI.target.room===r.id&&UI.target.f==='w') UI.target=null;
+    save(); renderAll();
+  },
+  addWall(){const r=curRoom(); const last=r.walls[r.walls.length-1]; r.walls.push({len:null,turn:last&&last.turn!=null?last.turn:90}); UI.target={room:r.id,f:'w',i:r.walls.length-1}; save(); renderAll();},
+  delWall(b){
+    const r=curRoom(), i=+b.dataset.i; r.walls.splice(i,1); if(!r.walls.length) r.walls.push({len:null,turn:90});
+    const t=UI.target; if(t&&t.room===r.id&&t.f==='w'){if(t.i===i) UI.target=null; else if(t.i>i) t.i--;}
+    save(); renderAll();
+  },
+  closeHere(){
+    const r=curRoom(); while(r.walls.length>1&&!(r.walls[r.walls.length-1].len>0)) r.walls.pop();
+    r.closed=true; UI.target=r.h>0?null:{room:r.id,f:'h'}; save(); renderAll(); toast('Cômodo fechado. O trecho que faltava foi calculado.');
+  },
+  addOpen(){const r=curRoom(); r.ab=r.ab||[]; r.ab.push({tipo:'Porta',w:null,hh:null,q:1}); UI.target={room:r.id,f:'ow',i:r.ab.length-1}; save(); renderAll();},
+  delOpen(b){
+    const r=curRoom(), i=+b.dataset.i; r.ab.splice(i,1);
+    const t=UI.target; if(t&&t.room===r.id&&(t.f==='ow'||t.f==='oh')){if(t.i===i) UI.target=null; else if(t.i>i) t.i--;}
+    save(); renderAll();
+  },
+  viewPlan(){view.fitted=false; setTab('plan');},
+  rotRoom(){const r=curRoom(); if(r){rotateRoom(r); renderAll();}},
+  dupRoom(){const r=curRoom(); if(!r) return; const c=JSON.parse(JSON.stringify(r)); c.id=uid(); c.nome=r.nome+' (cópia)'; placeNew(c); P().rooms.push(c); UI.room=c.id; save(); renderAll(); toast('Cômodo duplicado');},
+  delRoom(){
+    const r=curRoom(); if(!r) return;
+    openConfirm('Excluir cômodo',`Apagar “${r.nome}” e as medidas dele?`,'Excluir',()=>{
+      const p=P(); p.rooms=p.rooms.filter(x=>x.id!==r.id); if(UI.target&&UI.target.room===r.id) UI.target=null;
+      UI.room=p.rooms[0]?p.rooms[0].id:null; save(); renderAll();
+    });
+  },
+  useMed(b){const m=P().meds.find(x=>x.id===b.dataset.id); if(!m) return; const d=applyToTarget(m.v); if(d){m.dest=d; save(); renderAll(); toast(`${nf(m.v)} m → ${d}`);}},
+  copyMed(b){const m=P().meds.find(x=>x.id===b.dataset.id); if(m) copyText(nf(m.v),'Valor copiado');},
+  delMed(b){const p=P(); p.meds=p.meds.filter(x=>x.id!==b.dataset.id); save(); renderAll();},
+  clearMeds(){openConfirm('Limpar medidas','Apagar o histórico de medidas deste projeto? Os valores já lançados nos cômodos continuam.','Limpar',()=>{P().meds=[]; save(); renderAll();});},
+  btOn(){btConnect();}, btOff(){btDisconnect();},
+  async btKnown(){
+    const d=BT.known[0]; if(!d) return;
+    try{await attach(d);}catch(e){setConn('off'); toast('Trena fora de alcance. Use Procurar trena.');}
+  },
+  forget(){DB.set.rule=null; DB.set.ruleSigs=[]; save(); renderDev(); toast('Formato apagado');},
+  tuyaRetry(){startTuya();},
+  tuyaClear(){openConfirm('Apagar chave','Apagar os 3 dados da trena deste computador?','Apagar',()=>{DB.set.tuya=null; save(); ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); if(BT.tuya){BT.tuya.close(); BT.tuya=null;} if(BT.tuyaChars) BT.tuyaState='falta'; refreshConn(); renderDev();});},
+  async tuyaCopy(){const t=DB.set.tuya; if(!t||!t.key) return; const line=`TRENA:${t.id}|${t.uuid}|${t.key}`;
+    if(await copyText(line)) toast(DESKTOP?'Copiado. Mande para o celular e cole no campo ID do app web.':'Copiado');
+    else openEntry({title:'Copie esta linha',kind:'text',unit:'',value:line,ok:'Fechar',onOk:()=>{}});},
+  slCancel(){slStop(); Object.assign(SL,{st:'',qr:'',msg:''}); api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev();},
+  tuyaUse(b){const src=b.dataset.src==='sl'?SL.list:(BT.cloud&&BT.cloud.list); const d=src&&src[+b.dataset.i]; if(!d) return; ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); saveTuya({id:d.id,uuid:d.uuid,key:d.local_key,nome:d.nome});},
+  copyLog(){copyText(logText(),'Registro copiado. Pode colar no WhatsApp ou num e-mail.');},
+  clearLog(){BT.packets=[]; BT.lines=[]; updateConsole();},
+  delUuid(b){DB.set.uuids.splice(+b.dataset.i,1); save(); renderDev();},
+  openProj(b){DB.cur=b.dataset.id; resetUI(); save(); closeSheet(); renderAll(); if(planShown()) renderPlan();},
+  newProj(){openEntry({title:'Novo projeto',kind:'text',unit:'',value:'',ok:'Criar',onOk:n=>{const p={id:uid(),nome:n||'Projeto sem nome',criado:Date.now(),rooms:[],meds:[]}; DB.projects.unshift(p); DB.cur=p.id; resetUI(); save(); renderAll(); toast('Projeto criado. Toque em + Cômodo.');}});},
+  renProj(){const p=P(); openEntry({title:'Renomear projeto',kind:'text',unit:'',value:p.nome,onOk:n=>{if(n){p.nome=n; save(); renderAll();}}});},
+  dupProj(){const c=cloneProject(P()); DB.projects.unshift(c); DB.cur=c.id; resetUI(); save(); closeSheet(); renderAll(); toast('Projeto duplicado');},
+  delProj(){
+    const p=P();
+    openConfirm('Excluir projeto',`Apagar “${p.nome}” deste aparelho? Não dá para desfazer.`,'Excluir',()=>{
+      DB.projects=DB.projects.filter(x=>x.id!==p.id);
+      if(!DB.projects.length) DB.projects.push({id:uid(),nome:'Novo projeto',criado:Date.now(),rooms:[],meds:[]});
+      DB.cur=DB.projects[0].id; resetUI(); save(); renderAll();
+    });
+  },
+  backup(){backupJSON();},
+  abrirPasta(){api('/api/abrir-pasta',{method:'POST'}).then(r=>{if(!r.ok) throw 0; closeSheet();}).catch(()=>toast('Não consegui abrir a pasta'));},
+  async install(){if(!installEvt) return; installEvt.prompt(); try{await installEvt.userChoice;}catch(e){} installEvt=null; closeSheet();},
+  exDXF(){download(slug(P().nome)+'.dxf',buildDXF(P().rooms),'application/dxf'); closeSheet();},
+  exSVG(){download(slug(P().nome)+'.svg',exportSVG(),'image/svg+xml'); closeSheet();},
+  exPNG(){exportPNG(); closeSheet();},
+  exCSV(){exportCSV(); closeSheet();},
+  exPDF(){doPrint();}
+};
+function createRoom(nome){
+  const p=P(); let n=nome, k=2; while(p.rooms.some(r=>r.nome===n)) n=`${nome} ${k++}`;
+  const r=mkRoom(n,SHEET.tipo||'ret'); placeNew(r); p.rooms.push(r);
+  UI.room=r.id; UI.target={room:r.id,f:'w',i:0}; view.fitted=false;
+  save(); closeSheet(); setTab('room'); renderAll();
+  toast(r.tipo==='ret'?'Meça a largura com a trena':'Meça a primeira parede');
+}
+
+/* ================= eventos ================= */
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act]'); if(!b||b.tagName==='SELECT'||b.tagName==='INPUT') return;
+  const f=ACT[b.dataset.act]; if(f){e.preventDefault(); f(b,e);}
+});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.matches('select[data-act="turn"]')){
+    const r=curRoom(), i=+t.dataset.i; if(!r||!r.walls[i]) return;
+    if(t.value==='c'){
+      openEntry({title:`Giro depois da parede ${i+1}`,sub:'Graus. Positivo vira à direita, negativo à esquerda.',unit:'°',value:String(r.walls[i].turn||0),positive:false,
+        onOk:v=>{r.walls[i].turn=clamp(v,-180,180); save(); renderAll();}});
+      renderRoom(); return;
+    }
+    r.walls[i].turn=+t.value; save(); renderAll(); return;
+  }
+  if(t.matches('select[data-act="abTipo"]')){const r=curRoom(), a=r&&r.ab[+t.dataset.i]; if(a){a.tipo=t.value; save(); renderAll();} return;}
+  if(t.matches('input[data-act="abQ"]')){const r=curRoom(), a=r&&r.ab[+t.dataset.i]; if(a){a.q=Math.max(1,Math.round(+t.value||1)); save(); renderAll();} return;}
+  if(t.matches('[data-set]')){DB.set[t.dataset.set]=t.checked; save(); return;}
+  if(t.id==='impFile'&&t.files&&t.files[0]){importJSON(t.files[0]); return;}
+  if(t.id==='rName'){renderRoom(); updatePlanTools(); renderReadout();}
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='rName'){const r=curRoom(); if(r){r.nome=e.target.value||'Sem nome'; save(); queuePlan();}}
+});
+$$('.tabs [data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
+$('#btnConn').addEventListener('click',()=>{const s=$('#btnConn').dataset.state; if(s==='on') setTab('dev'); else if(s==='off') btConnect();});
+$('#btnProj').addEventListener('click',openProjects);
+$('#btnSim').addEventListener('click',()=>onMeasure(Math.round((0.8+Math.random()*5.6)*1000)/1000,'simulado'));
+$('#btnType').addEventListener('click',()=>{
+  const t=UI.target, r=t&&roomById(t.room);
+  if(r){const cur=getVal(r,t); openEntry({title:`${r.nome} · ${fieldLabel(r,t)}`,value:cur>0?nf(cur):'',onOk:v=>onMeasure(v,'manual')});}
+  else openEntry({title:'Digitar medida',sub:'Sem campo escolhido: a medida vai para o histórico.',onOk:v=>onMeasure(v,'manual')});
+});
+$('#btnSkip').addEventListener('click',()=>{
+  const t=UI.target, r=t&&roomById(t.room); if(!r) return;
+  const fs=fieldsOf(r), idx=fs.findIndex(x=>x.f===t.f&&iOf(x)===iOf(t));
+  UI.target=idx>=0&&idx<fs.length-1?Object.assign({room:r.id},fs[idx+1]):null; renderAll();
+});
+$('#tAdd').addEventListener('click',()=>ACT.newRoom());
+$('#tFit').addEventListener('click',()=>{fit(); renderPlan();});
+$('#tRot').addEventListener('click',()=>{const r=roomById(UI.room); if(r){rotateRoom(r); renderAll();}});
+$('#tEdit').addEventListener('click',()=>{if(roomById(UI.room)) setTab('room');});
+$('#tExp').addEventListener('click',()=>{
+  openSheet(`<h2>Exportar</h2><p class="muted">${esc(P().nome)}</p><div class="exlist">
+    <button class="exi" data-act="exDXF"><b>DXF</b><span>Abre no AutoCAD, QiBuilder, LibreCAD. Linhas em metros, camadas separadas.</span></button>
+    <button class="exi" data-act="exPDF"><b>PDF / Imprimir</b><span>Planta com cotas e quadro de áreas. Escolha “Salvar como PDF”.</span></button>
+    <button class="exi" data-act="exPNG"><b>Imagem PNG</b><span>Para mandar no WhatsApp.</span></button>
+    <button class="exi" data-act="exCSV"><b>Planilha CSV</b><span>Áreas, paredes e medições. Abre no Excel.</span></button>
+    <button class="exi" data-act="exSVG"><b>SVG</b><span>Vetor editável.</span></button>
+    <button class="exi" data-act="backup"><b>Backup JSON</b><span>Todos os projetos deste aparelho.</span></button></div>`);
+});
+$('#sheetWrap').addEventListener('click',e=>{if(e.target.id==='sheetWrap') closeSheet();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheetWrap').hidden) closeSheet();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&BT.server&&BT.server.connected) keepAwake(true);});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault(); installEvt=e;});
+
+/* ================= início ================= */
+async function boot(){
+  if(DESKTOP){
+    await loadDisk();
+    const ping=()=>api('/api/ping').catch(()=>{});
+    ping(); setInterval(ping,15000);
+    window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/fechar');}catch(e){}});
+  }
+  resetUI(); setupPlan(); renderAll(); setTab(isWide()?'room':'plan');
+  if(btSupported()&&navigator.bluetooth.getDevices){navigator.bluetooth.getDevices().then(ds=>{BT.known=ds||[]; if(curSide()==='dev') renderDev();}).catch(()=>{});}
+  if(!DESKTOP&&'serviceWorker' in navigator&&/^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+boot();
+})();
+</script>
+</body>
+</html>
