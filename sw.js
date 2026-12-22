@@ -1,5 +1,5 @@
 // Trena Soares — funciona offline depois do primeiro acesso (versão web/celular)
-const CACHE = 'trena-soares-v4';
+const CACHE = 'trena-soares-v5';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './fonts.css',
   './fonts/barlow-condensed-latin-500-normal.woff2', './fonts/barlow-condensed-latin-600-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2',
   './fonts/atkinson-hyperlegible-latin-400-normal.woff2', './fonts/atkinson-hyperlegible-latin-700-normal.woff2',

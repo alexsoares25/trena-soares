@@ -1,0 +1,2 @@
+Cópia de rsc.io/qr (github.com/rsc/qr, commit b6857d4), licença BSD em LICENSE.
+Só qr.go, png.go, coding/qr.go e gf256/gf256.go; mudou apenas o caminho dos imports.

@@ -755,6 +755,8 @@ function seed(){
 }
 // Rodando pelo TrenaSoares.exe (servidor local): dados também vão para Documentos\Trena Soares\dados.json
 const DESKTOP=location.hostname==='127.0.0.1'&&location.port==='47811';
+let SLAPI=DESKTOP; // o servidor tem /api/smartlife (PC ou site na Vercel)
+const MOBILE=/iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
 function api(path,opt){opt=Object.assign({},opt||{}); opt.headers=Object.assign({'X-Trena':'1'},opt.headers||{}); return fetch(path,opt);}
 function normDB(d){
   if(!d||!Array.isArray(d.projects)||!d.projects.length) d=seed();
@@ -1294,7 +1296,7 @@ async function slStart(){
   try{
     const j=await apiJSON('/api/smartlife/qr',{codigo});
     if(gen!==SL.gen) return;
-    Object.assign(SL,{st:'qr',qr:j.qr,t0:Date.now()}); renderDev();
+    Object.assign(SL,{st:'qr',qr:j.qr,token:j.token||'',code:codigo,t0:Date.now()}); renderDev();
     const qb=$('.qrbox'); if(qb) qb.scrollIntoView({block:'center',behavior:'smooth'});
     SL.timer=setTimeout(()=>slPoll(gen),3000);
   }catch(e){if(gen!==SL.gen) return; Object.assign(SL,{st:'erro',msg:e.message}); renderDev();}
@@ -1307,7 +1309,7 @@ async function slPoll(gen){
   }
   try{
     const devId=(($('#tyId')||{}).value||(DB.set.tuya||{}).id||'').trim();
-    const j=await apiJSON('/api/smartlife/aguardar',{deviceId:devId});
+    const j=await apiJSON('/api/smartlife/aguardar',{deviceId:devId,token:SL.token,codigo:SL.code});
     if(gen!==SL.gen) return;
     if(j.aguardando){SL.timer=setTimeout(()=>slPoll(gen),2500); return;}
     Object.assign(SL,{st:'ok',qr:'',list:j.dispositivos||[],conta:j.conta||'',diag:j.diag||null,devId});
@@ -1327,10 +1329,6 @@ function slDiagHTML(){
   return `<br>Casas na conta: ${casas||'nenhuma'}.${SL.devId?`<br>Busca direta pela trena ${esc(SL.devId)}: ${esc(g.direta||'não feita')}.`:''}<br>Ou seja: o Smart Life mostra a trena no celular, mas ela não está registrada na nuvem desta conta.`;
 }
 function parseKeyLine(t){const m=String(t||'').match(/TRENA:([A-Za-z0-9]{6,40})\|([^|\s]{4,64})\|([^|\s]{6,64})/); return m?{id:m[1],uuid:m[2],key:m[3]}:null;}
-async function copyText(t){
-  try{await navigator.clipboard.writeText(t); return true;}catch(e){}
-  try{const a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0'; document.body.appendChild(a); a.select(); const ok=document.execCommand('copy'); a.remove(); return ok;}catch(e){return false;}
-}
 function slListHTML(list,src){
   return `<ul class="tylist">${list.map((d,i)=>`<li><div><b>${esc(d.nome||d.id)}</b><small>${esc([d.produto,d.casa,d.online?'online':'',d.id].filter(Boolean).join(' · '))}</small></div>${(DB.set.tuya||{}).id===d.id&&(DB.set.tuya||{}).key===d.local_key?'<span class="pill s-saved">Em uso</span>':`<button class="btn primary" data-act="tuyaUse" data-src="${src}" data-i="${i}" ${d.local_key&&d.uuid?'':'disabled'}>Usar</button>`}</li>`).join('')}</ul>`;
 }
@@ -1437,18 +1435,19 @@ function renderDev(){
     <div class="cardhead"><h3 class="sec">Chave da trena (Tuya)</h3>${tst?`<span class="pill s-${BT.tuyaChars?(BT.tuyaState||'off'):'saved'}">${esc(tst)}</span>`:''}</div>
     <p class="small">A D5T aparece como <b>TY</b>: usa o Bluetooth da Tuya, que é criptografado. Para ler as medidas, o app precisa de 3 dados da trena que ficam na sua conta Smart Life. Pega uma vez só; depois funciona sem internet.</p>
     ${BT.tuyaState==='erro'?`<div class="note warn">${esc(BT.tuyaErr)}. Confira os 3 dados e se o Smart Life está fechado no celular.</div>`:''}
-    ${DESKTOP?`<details class="sub" data-k="sl" ${(!tz.key&&!openDet.size)||openDet.has('sl')||SL.st?'open':''}><summary>Pegar a chave pelo Smart Life (recomendado)</summary>
+    ${SLAPI?`<details class="sub" data-k="sl" ${(!tz.key&&!openDet.size)||openDet.has('sl')||SL.st?'open':''}><summary>Pegar a chave pelo Smart Life (recomendado)</summary>
       <ol class="small steps">
         <li>No celular: Smart Life › <b>Eu</b> › engrenagem (Configurações) › <b>Conta e segurança</b> › <b>Código do usuário</b>.</li>
         <li>Digite o código aqui e clique em <b>Gerar QR</b>.</li>
         <li>No Smart Life, toque no ícone de leitura (canto de cima da aba Eu), leia o QR da tela e confirme. O celular pode mostrar “Home Assistant”: é o mesmo tipo de login, pode confirmar.</li>
       </ol>
+      ${MOBILE?'<p class="hint">Neste celular o Smart Life não consegue ler a própria tela. Gere o QR no notebook ou iPad e leia com o celular; a chave aparece lá, e depois use Copiar e cole aqui. Se o leitor do seu Smart Life tiver opção de abrir uma foto, também dá para tirar um print do QR e escolher a foto.</p>':''}
       <form id="slForm" class="learn"><input id="slCode" class="inp" value="${esc(DB.set.slCode||'')}" placeholder="Código do usuário" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn laser" type="submit" ${SL.st==='gerando'?'disabled':''}>${SL.st==='gerando'?'Gerando…':(SL.st==='qr'?'Gerar outro':'Gerar QR')}</button></form>
-      ${SL.st==='qr'?`<div class="qrbox"><img src="${SL.qr}" alt="QR code para ler com o Smart Life"><div><b>Leia com o Smart Life</b><span class="small wait">Aguardando a confirmação no celular…</span><span class="hint">Vale por poucos minutos. O programa só lê a lista de aparelhos e encerra o acesso logo depois.</span><div class="btnrow"><button class="btn" type="button" data-act="slCancel">Cancelar</button></div></div></div>`:''}
+      ${SL.st==='qr'?`<div class="qrbox"><img src="${SL.qr}" alt="QR code para ler com o Smart Life"><div><b>Leia com o Smart Life</b><span class="small wait">Aguardando a confirmação no celular…</span><span class="hint">Vale por poucos minutos. O app só lê a lista de aparelhos e encerra o acesso logo depois.</span><div class="btnrow"><button class="btn" type="button" data-act="slCancel">Cancelar</button></div></div></div>`:''}
       ${SL.st==='erro'?`<div class="note warn">${esc(SL.msg)}</div>`:''}
       ${SL.st==='ok'?(SL.list.length?`<p class="small">Conta ${esc(SL.conta||'Smart Life')}: ${SL.list.length} aparelho(s). ${SL.list.filter(d=>d.uuid&&d.local_key).length===1?'A chave já foi preenchida nos campos abaixo.':'Escolha a trena:'}</p>${slListHTML(SL.list,'sl')}`:`<div class="note warn"><b>Entrou na conta, mas a Tuya não mandou nenhum aparelho.</b> ${slDiagHTML()}</div>`):''}
     </details>`:''}
-    ${DESKTOP?'':'<p class="hint">Já pegou a chave no PC? No TrenaSoares.exe clique em <b>Copiar para o celular</b>, mande para você mesmo (WhatsApp, e-mail) e cole a linha inteira no campo ID do dispositivo: os 3 campos se preenchem sozinhos.</p>'}
+    ${DESKTOP?'':'<p class="hint">Já pegou a chave em outro aparelho? Lá, clique em <b>Copiar</b>, mande para você mesmo (WhatsApp, e-mail) e cole a linha inteira no campo ID do dispositivo: os 3 campos se preenchem sozinhos.</p>'}
     <form id="tuyaForm" class="tyform">
       <label class="fld"><span>ID do dispositivo (Device ID)</span><input id="tyId" value="${esc(tz.id||'')}" autocomplete="off" spellcheck="false"></label>
       <label class="fld"><span>UUID</span><input id="tyUuid" value="${esc(tz.uuid||'')}" autocomplete="off" spellcheck="false"></label>
@@ -1466,7 +1465,7 @@ function renderDev(){
       ${cl&&cl.msg?`<div class="note warn">${esc(cl.msg)}</div>`:''}
       ${cl&&cl.list&&cl.list.length?slListHTML(cl.list,'cloud'):''}
     </details>`:''}
-    ${DESKTOP?'':`<details class="sub" data-k="how" ${openDet.has('how')?'open':''}><summary>Como conseguir os 3 dados (passo a passo)</summary><ol>
+    ${SLAPI?'':`<details class="sub" data-k="how" ${openDet.has('how')?'open':''}><summary>Como conseguir os 3 dados (passo a passo)</summary><ol>
       <li>Deixe a trena adicionada no app <b>Smart Life</b>. Não pareie com o ImageMeter: na D5T isso pode prender a trena nele.</li>
       <li>No computador, crie uma conta grátis em <b>iot.tuya.com</b> (Tuya Developer Platform).</li>
       <li>Cloud › Development › <b>Create Cloud Project</b>: Development Method “Smart Home”, Data Center <b>“Western America”</b> (contas do Brasil ficam aí).</li>
@@ -1753,10 +1752,8 @@ const ACT={
   forget(){DB.set.rule=null; DB.set.ruleSigs=[]; save(); renderDev(); toast('Formato apagado');},
   tuyaRetry(){startTuya();},
   tuyaClear(){openConfirm('Apagar chave','Apagar os 3 dados da trena deste computador?','Apagar',()=>{DB.set.tuya=null; save(); ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); if(BT.tuya){BT.tuya.close(); BT.tuya=null;} if(BT.tuyaChars) BT.tuyaState='falta'; refreshConn(); renderDev();});},
-  async tuyaCopy(){const t=DB.set.tuya; if(!t||!t.key) return; const line=`TRENA:${t.id}|${t.uuid}|${t.key}`;
-    if(await copyText(line)) toast(DESKTOP?'Copiado. Mande para o celular e cole no campo ID do app web.':'Copiado');
-    else openEntry({title:'Copie esta linha',kind:'text',unit:'',value:line,ok:'Fechar',onOk:()=>{}});},
-  slCancel(){slStop(); Object.assign(SL,{st:'',qr:'',msg:''}); api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev();},
+  tuyaCopy(){const t=DB.set.tuya; if(!t||!t.key) return; copyText(`TRENA:${t.id}|${t.uuid}|${t.key}`,'Copiado. Mande para o outro aparelho e cole no campo ID do dispositivo.');},
+  slCancel(){slStop(); Object.assign(SL,{st:'',qr:'',msg:'',token:''}); api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev();},
   tuyaUse(b){const src=b.dataset.src==='sl'?SL.list:(BT.cloud&&BT.cloud.list); const d=src&&src[+b.dataset.i]; if(!d) return; ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); saveTuya({id:d.id,uuid:d.uuid,key:d.local_key,nome:d.nome});},
   copyLog(){copyText(logText(),'Registro copiado. Pode colar no WhatsApp ou num e-mail.');},
   clearLog(){BT.packets=[]; BT.lines=[]; updateConsole();},
@@ -1858,6 +1855,9 @@ async function boot(){
   resetUI(); setupPlan(); renderAll(); setTab(isWide()?'room':'plan');
   if(btSupported()&&navigator.bluetooth.getDevices){navigator.bluetooth.getDevices().then(ds=>{BT.known=ds||[]; if(curSide()==='dev') renderDev();}).catch(()=>{});}
   if(!DESKTOP&&'serviceWorker' in navigator&&/^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(!DESKTOP&&location.protocol==='https:'){
+    try{const r=await fetch('api/smartlife/ok',{cache:'no-store'}); const j=r.ok?await r.json():null; if(j&&j.ok){SLAPI=true; if(curSide()==='dev') renderDev();}}catch(e){}
+  }
 }
 boot();
 })();
