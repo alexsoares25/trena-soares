@@ -1365,6 +1365,13 @@ async function discover(){
   if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
   BT.tuyaChars=nC&&wC?{n:nC,w:wC}:null;
   if(BT.tuyaChars){logEvt('Trena com Bluetooth Tuya (dados criptografados)'); startTuya();}
+  if(BT.chars.some(c=>c.uuid===LEICA_DIST&&c.live)) logEvt('Leica DISTO reconhecida: a medida cai sozinha');
+  const bosch=BT.chars.find(c=>c.uuid===BOSCH_CH);
+  if(bosch){
+    const cmd=new Uint8Array([0xC0,0x55,0x02,0x01,0x00,0x1A]);
+    try{ if(bosch.c.properties.write) await bosch.c.writeValue(cmd); else await bosch.c.writeValueWithoutResponse(cmd); logEvt('Bosch GLM reconhecida: envio automático das medidas ligado'); }
+    catch(e){ logEvt('Bosch GLM: não consegui ligar o envio automático ('+e.message+')'); }
+  }
   else if(!services.length&&/^TY/i.test((BT.device&&BT.device.name)||'')) logEvt('Trena Tuya sem serviços visíveis. Desconecte e procure de novo (a lista de serviços foi atualizada).');
   if(curSide()==='dev') renderDev();
 }
@@ -1381,6 +1388,15 @@ async function onDisc(){
   reconnecting=false; setConn('off'); toast('Trena desconectada');
 }
 function btDisconnect(){manualOff=true; try{BT.device&&BT.device.gatt.disconnect();}catch(e){} setConn('off');}
+/* Trenas com Bluetooth aberto (sem chave): Leica DISTO e Bosch GLM-C.
+   Formatos de fontes públicas da comunidade; confirmar com a trena na mão. */
+const LEICA_DIST='3ab10101-f831-4395-b29d-570977d5bf94', BOSCH_CH='02a6c0d1-0451-4000-b000-fb3210111989';
+function knownDriver(uuid,b){
+  const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  if(uuid===LEICA_DIST&&b.length===4){const v=dv.getFloat32(0,true); if(isFinite(v)&&v>0&&v<500) return {v,how:'Leica DISTO'};}
+  if(uuid===BOSCH_CH&&b.length>=11&&b[0]===0xC0&&b[1]===0x55){const v=dv.getFloat32(7,true); if(isFinite(v)&&v>0.01&&v<500) return {v,how:'Bosch GLM'};}
+  return null;
+}
 function onPacket(uuid,dv){
   const bytes=new Uint8Array(dv.buffer.slice(dv.byteOffset,dv.byteOffset+dv.byteLength));
   const pk={t:Date.now(),ch:uuid,bytes,hex:toHex(bytes),ascii:toAscii(bytes),val:null,how:'desconhecido'};
@@ -1392,6 +1408,10 @@ function onPacket(uuid,dv){
   }
   BT.packets.unshift(pk); if(BT.packets.length>120) BT.packets.length=120;
   const rule=DB.set.rule;
+  if(!(rule&&rule.ch===uuid)){
+    const kv=knownDriver(uuid,bytes);
+    if(kv){pk.val=Math.round(kv.v*10000)/10000; pk.how=kv.how; updateConsole(); onMeasure(kv.v,'trena'); return;}
+  }
   if(rule&&rule.ch===uuid&&ruleMatches(rule,bytes)){
     const v=applyRule(rule,bytes);
     if(v!=null){pk.val=v; pk.how='formato aprendido'; updateConsole(); onMeasure(v,'trena'); return;}
