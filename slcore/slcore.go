@@ -9,8 +9,8 @@
 //     Conta e segurança);
 //  2. o programa pede um QR à Tuya e mostra na tela;
 //  3. o usuário lê o QR com o Smart Life e confirma no celular;
-//  4. o programa recebe um acesso temporário, lê a lista de aparelhos
-//     (id, uuid, local_key) e encerra esse acesso na hora.
+//  4. o programa recebe um acesso temporário, consulta o ID informado
+//     (id, uuid, local_key) e tenta encerrar esse acesso na hora.
 //
 // Nenhum token é gravado em disco nem no registro.
 
@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -51,7 +50,7 @@ const (
 var (
 	LoginBase = "https://apigw.iotbing.com"
 	AllowHTTP = false // só os testes ligam
-	slHTTP    = &http.Client{Timeout: 25 * time.Second}
+	slHTTP    = &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	slCodeRe  = regexp.MustCompile(`^[A-Za-z0-9]{4,32}$`)
 )
 
@@ -230,7 +229,6 @@ type LoginInfo struct {
 	ExpireTime   int64  `json:"expire_time"`
 	TerminalID   string `json:"terminal_id"`
 	Endpoint     string `json:"endpoint"`
-	Username     string `json:"username"`
 }
 
 // LoginResult: ok=false enquanto o usuário não confirmou no celular.
@@ -268,8 +266,11 @@ type API struct {
 func NewAPI(info LoginInfo) (*API, error) {
 	ep := strings.TrimRight(strings.TrimSpace(info.Endpoint), "/")
 	pu, err := url.Parse(ep)
-	if err != nil || pu.Host == "" || (pu.Scheme != "https" && !(AllowHTTP && pu.Scheme == "http")) {
+	if err != nil || pu.Host == "" || pu.User != nil || pu.RawQuery != "" || pu.Fragment != "" || pu.Path != "" || (pu.Scheme != "https" && !(AllowHTTP && pu.Scheme == "http")) {
 		return nil, errors.New("endereço da Tuya inválido na resposta")
+	}
+	if !AllowHTTP && (!hostAllowed(pu.Hostname()) || pu.Port() != "") {
+		return nil, errors.New("endereço da Tuya fora da lista permitida")
 	}
 	return &API{
 		endpoint: ep, clientID: slClientID, access: info.AccessToken, refresh: info.RefreshToken,
@@ -365,87 +366,60 @@ func slDecodeList(raw json.RawMessage) ([]map[string]any, error) {
 	return list, nil
 }
 
-// Diag conta o que a conta devolveu, para explicar quando a trena não aparece.
+// Diag contém apenas contagens e etapas, nunca nomes, identificadores ou chaves de terceiros.
 type Diag struct {
-	Casas   []string `json:"casas"`
-	PorCasa []int    `json:"porCasa"`
-	Direta  string   `json:"direta,omitempty"`
+	Casas   int    `json:"casas"`
+	Aparelhos int  `json:"aparelhos"`
+	Direta  string `json:"direta"`
 }
 
 var slDevIDRe = regexp.MustCompile(`^[A-Za-z0-9]{6,40}$`)
 
-// ListDevices lê as casas e os aparelhos de cada uma. Se wantID (o Device ID
-// que o usuário já conhece) não vier nas casas, pergunta direto por ele.
-func ListDevices(a *API, wantID string) ([]Device, Diag, error) {
-	diag := Diag{Casas: []string{}, PorCasa: []int{}}
-	raw, err := a.do(http.MethodGet, "/v1.0/m/life/users/homes", nil, nil)
-	if err != nil {
-		return nil, diag, err
-	}
-	homes, err := slDecodeList(raw)
-	if err != nil {
-		return nil, diag, err
-	}
-	seen := map[string]bool{}
-	var out []Device
-	add := func(d map[string]any, casa string) {
-		td := toDevice(d)
-		td.Casa = casa
-		if td.ID == "" || seen[td.ID] {
-			return
+func usableDevice(d Device) bool {
+	return slDevIDRe.MatchString(d.ID) && len(d.UUID) >= 4 && len(d.UUID) <= 64 && len(d.LocalKey) >= 6 && len(d.LocalKey) <= 64
+}
+
+// Busca exclusivamente o ID que o proprietário informou. Não devolve outras
+// credenciais, mesmo que a autorização da Tuya inclua toda a residência.
+func RecoverDevice(a *API, wantID string) (*Device, Diag, error) {
+	diag := Diag{}
+	if !slDevIDRe.MatchString(wantID) { return nil, diag, errors.New("ID inválido") }
+	find := func(devs []map[string]any) *Device {
+		for _, d := range devs {
+			td := toDevice(d)
+			if td.ID == wantID && usableDevice(td) { return &td }
 		}
-		seen[td.ID] = true
-		out = append(out, td)
+		return nil
 	}
+	raw, err := a.do(http.MethodGet, "/v1.0/m/life/ha/devices/detail", map[string]any{"devIds": wantID}, nil)
+	if err == nil {
+		if devs, e := slDecodeList(raw); e == nil {
+			if d := find(devs); d != nil { diag.Direta = "encontrada"; return d, diag, nil }
+		}
+		diag.Direta = "sem credencial completa"
+	} else { diag.Direta = "não disponível" }
+	raw, err = a.do(http.MethodGet, "/v1.0/m/life/users/homes", nil, nil)
+	if err != nil { return nil, diag, err }
+	homes, err := slDecodeList(raw)
+	if err != nil { return nil, diag, err }
 	for _, h := range homes {
 		hid := asString(h["ownerId"])
-		if hid == "" {
-			continue
-		}
-		name := asString(h["name"])
-		diag.Casas = append(diag.Casas, name)
+		if hid == "" { continue }
+		diag.Casas++
 		raw, err := a.do(http.MethodGet, "/v1.0/m/life/ha/home/devices", map[string]any{"homeId": hid}, nil)
-		if err != nil {
-			return nil, diag, err
-		}
+		if err != nil { return nil, diag, err }
 		devs, err := slDecodeList(raw)
-		if err != nil {
-			return nil, diag, err
-		}
-		diag.PorCasa = append(diag.PorCasa, len(devs))
-		for _, d := range devs {
-			add(d, name)
-		}
+		if err != nil { return nil, diag, err }
+		diag.Aparelhos += len(devs)
+		if d := find(devs); d != nil { return d, diag, nil }
 	}
-	if wantID != "" && !seen[wantID] {
-		raw, err := a.do(http.MethodGet, "/v1.0/m/life/ha/devices/detail", map[string]any{"devIds": wantID}, nil)
-		switch {
-		case err != nil:
-			diag.Direta = err.Error()
-		default:
-			devs, derr := slDecodeList(raw)
-			if derr != nil {
-				diag.Direta = derr.Error()
-				break
-			}
-			n := len(out)
-			for _, d := range devs {
-				add(d, "busca direta")
-			}
-			if len(out) > n {
-				diag.Direta = "encontrada"
-			} else {
-				diag.Direta = "a Tuya não devolveu esse aparelho para esta conta"
-			}
-		}
-	}
-	return out, diag, nil
+	return nil, diag, nil
 }
 
 // Logout encerra o acesso que o QR criou (o mesmo que remover a integração no HA).
 func Logout(a *API, terminalID string) error {
 	if terminalID == "" {
-		return nil
+		return errors.New("terminal não informado")
 	}
 	_, err := a.do(http.MethodPost, "/v1.0/m/token/terminal/expire", nil,
 		map[string]any{"accessToken": a.access, "terminalId": terminalID})
@@ -470,7 +444,6 @@ type Device struct {
 	UUID     string `json:"uuid"`
 	LocalKey string `json:"local_key"`
 	Online   bool   `json:"online"`
-	Casa     string `json:"casa,omitempty"`
 }
 
 func asString(v any) string {
@@ -494,13 +467,6 @@ func toDevice(m map[string]any) Device {
 		ID: asString(m["id"]), Nome: asString(m["name"]), Produto: asString(m["product_name"]),
 		UUID: asString(m["uuid"]), LocalKey: asString(m["local_key"]), Online: on,
 	}
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 // ---------- rotas (sem estado: o navegador manda token e código) ----------
@@ -560,19 +526,23 @@ func Handle(w http.ResponseWriter, r *http.Request) {
 		Token    string `json:"token"`
 		DeviceID string `json:"deviceId"`
 	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "dados inválidos")
+		return
+	}
 	code := strings.TrimSpace(in.Codigo)
 	switch acao {
 	case "cancelar":
 		ok(w, map[string]bool{"ok": true})
 	case "qr":
+		if !slDevIDRe.MatchString(strings.TrimSpace(in.DeviceID)) { fail(w, http.StatusBadRequest, "Informe o ID virtual da trena"); return }
 		if !slCodeRe.MatchString(code) {
 			fail(w, http.StatusBadRequest, "Código do usuário inválido: só letras e números, como aparece no Smart Life")
 			return
 		}
 		tok, err := GetQR(code)
 		if err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			fail(w, http.StatusBadGateway, "Não foi possível gerar o QR. Confira o código do usuário e tente novamente.")
 			return
 		}
 		img, err := slQRDataURL(slQRPrefix + tok)
@@ -589,35 +559,33 @@ func Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		wantID := strings.TrimSpace(in.DeviceID)
 		if !slDevIDRe.MatchString(wantID) {
-			wantID = ""
+			fail(w, http.StatusBadRequest, "Informe o ID virtual da trena"); return
 		}
 		okLogin, info, msg, err := LoginResult(tok, code)
 		if err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			fail(w, http.StatusBadGateway, "Não foi possível consultar a autorização da Tuya.")
 			return
 		}
 		if !okLogin {
-			ok(w, map[string]any{"aguardando": true, "msg": msg})
+			if strings.Contains(strings.ToLower(msg), "expir") {
+				fail(w, http.StatusGone, "QR expirado. Gere outro.")
+				return
+			}
+			ok(w, map[string]any{"aguardando": true})
 			return
 		}
 		a, err := NewAPI(info)
-		if err == nil && !AllowHTTP {
-			if pu, perr := url.Parse(a.endpoint); perr != nil || !hostAllowed(pu.Hostname()) {
-				err = errors.New("endereço da Tuya fora da lista permitida")
-			}
-		}
 		if err != nil {
-			fail(w, http.StatusBadGateway, err.Error())
+			fail(w, http.StatusBadGateway, "Endereço da Tuya não autorizado.")
 			return
 		}
-		list, diag, err := ListDevices(a, wantID)
-		_ = Logout(a, info.TerminalID)
+		device, diag, err := RecoverDevice(a, wantID)
+		closed := Logout(a, info.TerminalID) == nil
 		if err != nil {
-			fail(w, http.StatusBadGateway, "Entrou na conta, mas não consegui ler os aparelhos: "+err.Error())
+			ok(w, map[string]any{"erro": "A conta foi autorizada, mas a consulta falhou.", "diag": diag, "sessaoEncerrada": closed})
 			return
 		}
-		log.Printf("smartlife: casas %d, aparelhos %d, busca direta: %s", len(diag.Casas), len(list), orDash(diag.Direta))
-		ok(w, map[string]any{"dispositivos": list, "conta": info.Username, "diag": diag})
+		ok(w, map[string]any{"dispositivo": device, "diag": diag, "sessaoEncerrada": closed})
 	default:
 		fail(w, http.StatusNotFound, "ação desconhecida")
 	}

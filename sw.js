@@ -1,5 +1,5 @@
 // Cache apenas os arquivos estáticos da própria PWA. Nenhuma credencial ou API.
-const CACHE = 'trena-soares-v7';
+const CACHE = 'trena-soares-v8';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './fonts.css',
   './fonts/barlow-condensed-latin-500-normal.woff2', './fonts/barlow-condensed-latin-600-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2',
   './fonts/atkinson-hyperlegible-latin-400-normal.woff2', './fonts/atkinson-hyperlegible-latin-700-normal.woff2',

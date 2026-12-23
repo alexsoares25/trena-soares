@@ -139,6 +139,7 @@ func (f *fakeSL) handler(w http.ResponseWriter, r *http.Request) {
 			f.gotHome = q["homeId"]
 			ok(f.enc(sec, []map[string]any{
 				{"id": "bfdemo0000000001", "name": "Laser Distance Meter", "local_key": "0123456789abcdef", "uuid": "tuya1a2b3c4d5e6f", "product_name": "D5T", "online": false, "category": "cjkg"},
+                {"id": "outroid00000001", "name": "Outro aparelho", "local_key": "NUNCA-RETORNAR-ISSO", "uuid": "uuidoutro"},
 			}))
 		case "/v1.0/m/life/ha/devices/detail":
 			plain, _ := slDecrypt(qEnc, sec)
@@ -191,18 +192,18 @@ func TestHandleSemEstado(t *testing.T) {
 	if c, _ := call("qr", `{"codigo":"Ab12CdE"}`, "https://outro-site.com"); c != http.StatusForbidden {
 		t.Fatalf("outra origem deveria ser recusada: %d", c)
 	}
-	c, m := call("qr", `{"codigo":"Errado1"}`, "https://trena.example")
-	if c != http.StatusBadGateway || !strings.Contains(m["erro"].(string), "Código do usuário não encontrado") {
+	c, m := call("qr", `{"codigo":"Errado1","deviceId":"bfdemo0000000001"}`, "https://trena.example")
+	if c != http.StatusBadGateway || !strings.Contains(m["erro"].(string), "Confira o código do usuário") {
 		t.Fatalf("código errado: %d %v", c, m)
 	}
-	c, m = call("qr", `{"codigo":"Ab12CdE"}`, "https://trena.example")
+	c, m = call("qr", `{"codigo":"Ab12CdE","deviceId":"bfdemo0000000001"}`, "https://trena.example")
 	if c != 200 || m["token"] != "tok123" || !strings.HasPrefix(m["qr"].(string), "data:image/png;base64,") {
 		t.Fatalf("qr: %d %v", c, m)
 	}
 	if c, _ := call("aguardar", `{"codigo":"Ab12CdE"}`, ""); c != http.StatusConflict {
 		t.Fatalf("sem token: %d", c)
 	}
-	c, m = call("aguardar", `{"codigo":"Ab12CdE","token":"tok123"}`, "")
+	c, m = call("aguardar", `{"codigo":"Ab12CdE","token":"tok123","deviceId":"bfdemo0000000001"}`, "")
 	if c != 200 || m["aguardando"] != true {
 		t.Fatalf("1ª espera: %d %v", c, m)
 	}
@@ -210,14 +211,29 @@ func TestHandleSemEstado(t *testing.T) {
 	if c != 200 {
 		t.Fatalf("2ª espera: %d %v", c, m)
 	}
-	d := m["dispositivos"].([]any)[0].(map[string]any)
-	if d["uuid"] != "tuya1a2b3c4d5e6f" || d["local_key"] != "0123456789abcdef" || f.logouts != 1 || f.gotDetail != "" {
+	d := m["dispositivo"].(map[string]any)
+	if d["uuid"] != "tuya1a2b3c4d5e6f" || d["local_key"] != "0123456789abcdef" || f.logouts != 1 || f.gotDetail != "bfdemo0000000001" || m["sessaoEncerrada"] != true {
 		t.Fatalf("aparelho %v logouts %d detail %q", d, f.logouts, f.gotDetail)
 	}
-	// endereço devolvido pela Tuya fora da lista: recusado quando não é teste
+    jb, _ := json.Marshal(m)
+    if strings.Contains(string(jb), "NUNCA-RETORNAR-ISSO") || strings.Contains(string(jb), katAccess) || strings.Contains(string(jb), katRefresh) {
+        t.Fatal("resposta contém credencial fora do escopo")
+    }
+    if c, _ := call("qr", `{"codigo":"Ab12CdE"}`, "https://trena.example"); c != http.StatusBadRequest {
+        t.Fatalf("ID obrigatório: %d", c)
+    }
+    c, m = call("aguardar", `{"codigo":"Ab12CdE","token":"tok123","deviceId":"outra1234567"}`, "")
+    if c != 200 || m["dispositivo"].(map[string]any)["id"] != "outra1234567" || f.logouts != 2 {
+        t.Fatalf("busca direta: %d %v",c,m)
+    }
+    c, m = call("aguardar", `{"codigo":"Ab12CdE","token":"tok123","deviceId":"naoexiste1"}`, "")
+    if c != 200 || m["dispositivo"] != nil || f.logouts != 3 {
+        t.Fatalf("vazio: %d %v",c,m)
+    }
+    // endereço devolvido pela Tuya fora da lista: recusado quando não é teste
 	AllowHTTP = false
 	atomic.StoreInt32(&f.polls, 5)
-	if c, m := call("aguardar", `{"codigo":"Ab12CdE","token":"tok123"}`, ""); c != http.StatusBadGateway {
+	if c, m := call("aguardar", `{"codigo":"Ab12CdE","token":"tok123","deviceId":"bfdemo0000000001"}`, ""); c != http.StatusBadGateway {
 		t.Fatalf("endereço fora da lista: %d %v", c, m)
 	}
 }

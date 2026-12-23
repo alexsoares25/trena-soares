@@ -867,8 +867,8 @@ function toast(msg){
 }
 function flashLCD(){const l=$('#lcd');l.classList.remove('flash');void l.offsetWidth;l.classList.add('flash');}
 const SHEET={};
-function openSheet(html){$('#sheet').innerHTML=html;$('#sheetWrap').hidden=false;}
-function closeSheet(){$('#sheetWrap').hidden=true;$('#sheet').innerHTML='';for(const k in SHEET) delete SHEET[k];}
+function openSheet(html){stopQRRecovery();$('#sheet').innerHTML=html;$('#sheetWrap').hidden=false;}
+function closeSheet(){stopQRRecovery();$('#sheetWrap').hidden=true;$('#sheet').innerHTML='';for(const k in SHEET) delete SHEET[k];}
 function openConfirm(title,msg,ok,fn){
   openSheet(`<h2>${esc(title)}</h2><p>${esc(msg)}</p><div class="sheet-row"><button class="btn" data-act="closeSheet">Cancelar</button><button class="btn laser" data-act="confirmOk">${esc(ok)}</button></div>`);
   SHEET.fn=fn;
@@ -1315,10 +1315,109 @@ function onTuyaPayload(code,data){
 }
 function saveTuya(cr,silent){
   DB.set.tuya={id:String(cr.id||'').trim(),uuid:String(cr.uuid||'').trim(),key:String(cr.key||'').trim(),nome:cr.nome||'',deviceId:BT.device?.id||null};
-  save();
+  if(!save()) return false;
   [['tyId','id'],['tyUuid','uuid'],['tyKey','key']].forEach(([el,k])=>{const i=$('#'+el); if(i) i.value=DB.set.tuya[k];});
   if(!silent) toast(BT.tuyaChars?'Chave salva. Verificando vínculo…':'Chave salva. Agora conecte a trena.');
   if(BT.tuyaChars) startTuya(); else renderDev();
+  return true;
+}
+/* Recuperação opcional: dados transitam pela função HTTPS da Vercel para a Tuya.
+ * O código, token e credencial retornada não entram em logs, backups nem cache;
+ * somente a chave escolhida é salva, mediante confirmação, no navegador. */
+let qrRecovery=null;
+function stopQRRecovery(){
+  const r=qrRecovery; qrRecovery=null;
+  if(r){r.cancelled=true;clearTimeout(r.timer);r.abort?.abort();r.code='';r.token='';r.credential=null;}
+}
+async function qrRequest(r,action,payload){
+  r.abort=new AbortController();
+  const timeout=setTimeout(()=>r.abort?.abort(),55000);
+  try{
+    const response=await api('/api/smartlife/'+action,{method:'POST',cache:'no-store',redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:r.abort.signal});
+    let data;try{data=await response.json();}catch(e){throw new Error('Serviço de recuperação indisponível.');}
+    if(!response.ok)throw new Error(typeof data.erro==='string'?data.erro:'A Tuya não autorizou a consulta.');
+    return data;
+  }finally{clearTimeout(timeout);r.abort=null;}
+}
+function qrStatus(r,msg){
+  if(qrRecovery===r&&!r.cancelled){const status=$('#qrStatus');if(status)status.textContent=msg;}
+}
+function showQRRecovery(){
+  if(!navigator.onLine){toast('Conecte à internet para recuperar a chave.');return;}
+  const id=$('#tyId')?.value||DB.set.tuya?.id||'';
+  openSheet(`<h2>Recuperar credencial da trena</h2>
+    <p>Use um computador ou outro aparelho para exibir o QR e o Smart Life no celular para escanear. Esta configuração é opcional e precisa de internet apenas durante a recuperação.</p>
+    <ol class="small"><li>No Smart Life: Mim › Configurações (engrenagem) › Conta e segurança › Código do usuário.</li><li>Informe também o ID virtual da trena, em Informações do dispositivo.</li><li>Gere o QR e leia-o com o Smart Life. A autorização pode aparecer como Home Assistant, serviço de compartilhamento usado nesta recuperação.</li></ol>
+    <p class="note small">O código, o ID, a autorização temporária e a chave transitam pela função HTTPS da Trena Soares (Vercel) e pela Tuya. Não enviamos senhas, não fazemos novo pareamento nem gravamos essas informações no servidor. A chave só é salva neste navegador após sua confirmação.</p>
+    <form id="qrRecoveryForm" class="tyform">
+      <label class="fld"><span>ID virtual da trena</span><input id="qrDevice" value="${esc(id)}" required autocomplete="off" spellcheck="false" maxlength="40"></label>
+      <label class="fld"><span>Código do usuário Smart Life (não é senha)</span><input id="qrCode" type="password" required autocomplete="off" spellcheck="false" maxlength="32"></label>
+      <button class="btn primary" id="qrGenerate" type="submit">Gerar QR Code</button>
+    </form>
+    <div id="qrImageWrap" hidden style="text-align:center"><img id="qrImage" alt="QR Code de autorização Tuya" style="display:block;max-width:100%;width:230px;margin:12px auto;background:white;padding:8px;border-radius:8px"><p>Leia o QR com o Smart Life e confirme. Aguarde a consulta automática.</p></div>
+    <p id="qrStatus" class="note small" role="status" aria-live="polite">Aguardando os dados.</p>
+    <div class="sheet-row"><button class="btn" data-act="closeSheet">Fechar / cancelar</button><button type="button" class="btn primary" id="qrApply" hidden>Salvar credencial recuperada</button></div>`);
+  $('#qrRecoveryForm').addEventListener('submit',generateRecoveryQR);
+  $('#qrApply').addEventListener('click',applyRecoveredCredential);
+}
+async function generateRecoveryQR(event){
+  event.preventDefault();
+  stopQRRecovery();
+  const code=$('#qrCode').value.trim(), deviceId=$('#qrDevice').value.trim();
+  if(!/^[A-Za-z0-9]{4,32}$/.test(code)||!/^[A-Za-z0-9]{6,40}$/.test(deviceId)){
+    $('#qrStatus').textContent='Confira o ID virtual e o código do usuário (letras e números).';return;
+  }
+  const r={code,deviceId,token:'',cancelled:false,credential:null};
+  qrRecovery=r;
+  $('#qrGenerate').disabled=true;$('#qrApply').hidden=true;$('#qrImageWrap').hidden=true;
+  qrStatus(r,'Gerando o QR Code…');
+  try{
+    const d=await qrRequest(r,'qr',{codigo:code,deviceId});
+    if(qrRecovery!==r)return;
+    if(typeof d.qr!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(d.qr)||typeof d.token!=='string'||!d.token)throw new Error('Resposta de QR inválida.');
+    r.token=d.token;r.deadline=Date.now()+180000;
+    $('#qrImage').src=d.qr;$('#qrImageWrap').hidden=false;$('#qrCode').value='';
+    qrStatus(r,'Aguardando confirmação no Smart Life…');
+    r.timer=setTimeout(()=>pollRecoveryQR(r),2500);
+  }catch(e){finishRecovery(r,e.message||'Não foi possível gerar o QR.');}
+}
+function finishRecovery(r,msg){
+  if(qrRecovery!==r)return;
+  clearTimeout(r.timer);r.code='';r.token='';
+  $('#qrImageWrap').hidden=true;$('#qrImage').removeAttribute('src');$('#qrGenerate').disabled=false;
+  qrStatus(r,msg);
+}
+function recoverCredential(d,id){
+  if(!d||d.id!==id||typeof d.uuid!=='string'||!/^\S{4,64}$/.test(d.uuid)||typeof d.local_key!=='string'||!/^\S{6,64}$/.test(d.local_key))return null;
+  return {id:d.id,uuid:d.uuid,key:d.local_key,nome:typeof d.nome==='string'?d.nome:''};
+}
+async function pollRecoveryQR(r){
+  if(qrRecovery!==r||r.cancelled)return;
+  if(Date.now()>=r.deadline){finishRecovery(r,'Tempo de autorização esgotado. Gere outro QR. Se autorizou após o prazo, desconecte a integração nas configurações do Smart Life.');return;}
+  try{
+    const d=await qrRequest(r,'aguardar',{codigo:r.code,deviceId:r.deviceId,token:r.token});
+    if(qrRecovery!==r)return;
+    if(d.aguardando){r.timer=setTimeout(()=>pollRecoveryQR(r),3500);return;}
+    const note=d.sessaoEncerrada===true?' A sessão temporária foi encerrada.':' Não foi possível confirmar o encerramento da sessão; revise os serviços autorizados no Smart Life.';
+    if(d.erro){finishRecovery(r,String(d.erro)+note);return;}
+    r.credential=recoverCredential(d.dispositivo,r.deviceId);
+    if(!r.credential){
+      const homes=Number(d.diag?.casas)||0,devices=Number(d.diag?.aparelhos)||0;
+      finishRecovery(r,`Conta autorizada, mas a Tuya não disponibilizou uma credencial completa para esse ID. Casas consultadas: ${homes}; aparelhos encontrados: ${devices}. Confira o ID no Smart Life.`+note);return;
+    }
+    finishRecovery(r,'Credencial encontrada para o ID informado. Confirme o salvamento e feche o Smart Life antes de conectar o Bluetooth.'+note);
+    $('#qrApply').hidden=false;
+  }catch(e){finishRecovery(r,e.message||'Não foi possível consultar a autorização.');}
+}
+function applyRecoveredCredential(){
+  const r=qrRecovery, cr=r?.credential;if(!cr)return;
+  const prev=DB.set.tuya;
+  if(!saveTuya(cr,true)){
+    DB.set.tuya=prev;
+    qrStatus(r,'Não foi possível salvar neste navegador. Verifique o armazenamento e tente novamente.');return;
+  }
+  closeSheet();toast('Credencial salva. Feche o Smart Life e conecte a trena.');
 }
 function parseKeyLine(t){const m=String(t||'').match(/^TRENA:([A-Za-z0-9]{6,40})\|([^|\s]{4,64})\|([^|\s]{6,64})$/);return m?{id:m[1],uuid:m[2],key:m[3]}:null;}
 async function discover(){
@@ -1450,19 +1549,20 @@ function renderDev(){
   el.innerHTML=`<div class="stack">
   ${!sup?`<div class="note warn"><b>Bluetooth indisponível.</b> ${esc(btReason())}</div>`:''}
   <div class="card">
-    <div class="cardhead"><h3 class="sec">Bluetooth direto</h3><span class="small muted">PWA 1.3.0</span></div>
+    <div class="cardhead"><h3 class="sec">Bluetooth direto</h3><span class="small muted">PWA 1.4.0</span></div>
     <div><div class="devname">${esc(d?.name||DB.set.lastDevice?.name||'Nenhuma trena')}</div><div class="muted small">${esc(status)}</div></div>
     ${on?'<button class="btn" data-act="btOff">Desconectar</button>':`<button class="btn primary" data-act="btOn" ${sup&&!BT.busy?'':'disabled'}>Localizar trena</button>`}
     ${!on&&saved&&!BT.busy?'<button class="btn" data-act="btKnown">Reconectar trena autorizada</button>':''}
     <label class="chk"><input type="checkbox" id="set-auto" data-set="auto" ${DB.set.auto?'checked':''}> Reconectar automaticamente</label>
     <p class="small muted">Ligue a trena, autorize a seleção no navegador e pressione MEAS. Não alteramos o vínculo existente.</p>
     ${BT.tuyaState==='falta'?'<div class="note warn"><b>Bluetooth encontrado.</b> Este equipamento usa um vínculo criptografado. Para receber medidas, o site precisa dos dados do vínculo já existente. A busca Bluetooth não recupera a chave.</div>':''}
+    <button class="btn ${tz.key?'':'primary'}" data-act="recoverQR">Recuperar credencial por QR Code</button>
     ${BT.tuyaState==='erro'?`<div class="note warn">${esc(BT.tuyaErr)}</div>`:''}
     ${on&&BT.tuyaState==='ok'&&!rule?'<div class="note">Acesso confirmado. Faça uma leitura e compare com o visor em Validar leitura.</div>':''}
   </div>
   <details class="card" data-k="key" ${openDet.has('key')?'open':''}>
     <summary>Credencial local existente ${tz.key?'· salva':''}</summary>
-    <p class="small">Importe somente dados que você já possui. Nenhum login externo, envio para servidor, reset ou novo pareamento é feito nesta PWA. A chave permanece no armazenamento local deste navegador.</p>
+    <p class="small">Importe os dados que você já possui ou use a recuperação opcional por QR Code. O uso diário e a conexão Bluetooth não dependem de login externo. A chave permanece no armazenamento local deste navegador.</p>
     <form id="tuyaForm" class="tyform">
       <label class="fld"><span>ID do dispositivo ou linha TRENA</span><input id="tyId" value="${esc(tz.id||'')}" autocomplete="off" spellcheck="false"></label>
       <label class="fld"><span>UUID do dispositivo</span><input id="tyUuid" value="${esc(tz.uuid||'')}" autocomplete="off" spellcheck="false"></label>
@@ -1713,6 +1813,7 @@ const ACT={
   btOn(){manualOff=false;btConnect();}, btBroad(){manualOff=false;btConnect(true);}, btOff(){btDisconnect();},
   async btKnown(){const d=BT.known.find(x=>x.id===DB.set.lastDevice?.id);if(!d)return;manualOff=false;await attach(d);},
   forget(){DB.set.rule=null;learning=null;save();refreshConn();toast('Faça novas leituras para validar.');},
+  recoverQR(){showQRRecovery();},
   tuyaRetry(){startTuya();},
   tuyaClear(){openConfirm('Apagar chave local','Apagar somente a cópia neste navegador? Preserve um backup privado se precisar dela depois.','Apagar',()=>{DB.set.tuya=null;save();if(BT.tuya){BT.tuya.close();BT.tuya=null;}if(BT.tuyaChars)BT.tuyaState='falta';for(const id of ['tyId','tyUuid','tyKey']){const i=$('#'+id);if(i)i.value='';}refreshConn();});},
   copyLog(){copyText(logText(),'Registro copiado. Pode colar no WhatsApp ou num e-mail.');},
@@ -1806,6 +1907,7 @@ $('#tExp').addEventListener('click',()=>{
 $('#sheetWrap').addEventListener('click',e=>{if(e.target.id==='sheetWrap') closeSheet();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheetWrap').hidden) closeSheet();});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.server?.connected)keepAwake(true);else if(!reconnecting)reconnectSaved();}});
+window.addEventListener('pagehide',stopQRRecovery);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault(); installEvt=e;});
 
 /* ================= início ================= */
