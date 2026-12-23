@@ -6,6 +6,8 @@
 <title>Trena Soares</title>
 <meta name="description" content="Conecta na trena laser Mileseey D5T por Bluetooth e desenha a planta com as medidas.">
 <meta name="theme-color" content="#15202A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trena Soares">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -306,7 +308,7 @@ textarea.logbox{width:100%;min-height:220px;font:12px var(--f-mono);border:1px s
     <div class="dest-btns">
       <button class="ghost" id="btnType">Digitar</button>
       <button class="ghost" id="btnSkip">Pular campo</button>
-      <button class="ghost" id="btnSim">Simular</button>
+      <button class="ghost" id="btnInstall">Instalar PWA</button>
     </div>
   </section>
 
@@ -439,7 +441,7 @@ const TYPES=[
   ['u24le',3,[1e-3,1e-4],3],['u24be',3,[1e-3,1e-4],3],['bcd3',3,[1e-3,1e-4],3],
   ['u16le',2,[1e-3,1e-4],4],['u16be',2,[1e-3,1e-4],4]
 ];
-const ruleSig=r=>[r.type,r.ch,r.len,r.off,r.scale,r.nth,r.dp].join('|');
+const ruleSig=r=>[r.type,r.ch,r.len,r.head,r.off,r.scale,r.nth,r.dp].join('|');
 function ruleMatches(rule,b){return rule&&rule.type!=='ascii'&&b.length===rule.len&&(rule.off===0||b[0]===rule.head);}
 function applyRule(rule,b){const raw=rd[rule.type](b,rule.off);const v=raw*rule.scale;return isFinite(v)&&v>0?v:null;}
 const NUMRE=/-?\d+(?:[.,]\d+)?/g;
@@ -623,7 +625,7 @@ class TuyaRx{
     let [num,pos]=unpackInt(d,0);
     if(num<this.exp) this.reset();
     if(num!==this.exp){this.reset(); throw new Error('pacote fora de ordem');}
-    if(num===0){this.buf=[]; [this.len,pos]=unpackInt(d,pos); pos+=1;}
+    if(num===0){this.buf=[]; [this.len,pos]=unpackInt(d,pos); pos+=1; if(this.len<33||this.len>65553||pos>d.length){this.reset();throw new Error('comprimento inválido');}}
     for(let i=pos;i<d.length;i++) this.buf.push(d[i]);
     this.exp++;
     if(this.buf.length>this.len){this.reset(); throw new Error('tamanho inesperado');}
@@ -636,17 +638,19 @@ function tuyaParse(buf,keyFor){
   const iv=buf.slice(1,17), body=buf.slice(17); if(!body.length||body.length%16) throw new Error('bloco inválido');
   const raw=AES128.cbcDecrypt(key,iv,body), dv=new DataView(raw.buffer);
   const seq=dv.getUint32(0), respTo=dv.getUint32(4), code=dv.getUint16(8), len=dv.getUint16(10), end=12+len;
-  if(raw.length<end) throw new Error('tamanho');
-  if(raw.length>end+1&&((raw[end]<<8)|raw[end+1])!==crc16tuya(raw.slice(0,end))) throw new Error('CRC');
+  if(raw.length<end+2) throw new Error('tamanho ou CRC ausente');
+  if(((raw[end]<<8)|raw[end+1])!==crc16tuya(raw.slice(0,end))) throw new Error('CRC');
   return {seq,respTo,code,data:raw.slice(12,end),flag};
 }
 function tuyaDPs(d,pos,len2){
-  const out=[], min=len2?5:4;
+  const out=[], min=len2?4:3;
   while(d.length-pos>=min){
     const id=d[pos++], type=d[pos++]; if(type>5) throw new Error('tipo');
     let n; if(len2){n=(d[pos]<<8)|d[pos+1]; pos+=2;} else n=d[pos++];
     if(pos+n>d.length) throw new Error('tamanho');
     const raw=d.slice(pos,pos+n); pos+=n; let value=raw;
+    if(type===2&&n!==4) throw new Error('valor DP inválido');
+    if(type===1&&n!==1) throw new Error('booleano DP inválido');
     if(type===1) value=raw.some(x=>x!==0);
     else if(type===2||type===4){value=0; for(const x of raw) value=value*256+x; if(n&&(raw[0]&0x80)) value-=2**(8*n);}
     else if(type===3) value=new TextDecoder().decode(raw);
@@ -656,7 +660,6 @@ function tuyaDPs(d,pos,len2){
 }
 function tuyaParseAny(d,offsets,len2){
   for(const o of offsets){try{const r=tuyaDPs(d,o,len2); if(r.dps.length&&r.rest===0) return r.dps;}catch(e){}}
-  for(const o of offsets){try{const r=tuyaDPs(d,o,len2); if(r.dps.length) return r.dps;}catch(e){}}
   return [];
 }
 const tuyaTsEnd=(d,pos)=>pos+1+(d[pos]===0?13:4);
@@ -677,7 +680,8 @@ class TuyaSession{
     const iv=new Uint8Array(16); crypto.getRandomValues(iv);
     const pkts=tuyaBuild(seq,code,data,respTo||0,key,first?4:5,this.ver,iv);
     let pr=null;
-    if(waitMs) pr=new Promise((res,rej)=>{const t=setTimeout(()=>{this.waits.delete(seq); rej(new Error('a trena não respondeu'));},waitMs); this.waits.set(seq,{res,rej,t});});
+    if(waitMs) pr=new Promise((res,rej)=>{const t=setTimeout(()=>{this.waits.delete(seq); rej(new Error('a trena não respondeu'));},waitMs); this.waits.set(seq,{res,rej,t,code});});
+    if(pr) pr.catch(()=>{});
     try{for(const p of pkts){if(this.closed) throw new Error('desconectada'); await this.write(p);}}
     catch(e){const w=this.waits.get(seq); if(w){clearTimeout(w.t); this.waits.delete(seq);} throw e;}
     return pr;
@@ -689,7 +693,8 @@ class TuyaSession{
       this.ver=v;
       try{await this.send(0,new Uint8Array(0),0,3500); ok=true; break;}catch(e){if(this.closed) throw e;}
     }
-    if(!ok) throw new Error('a trena não respondeu ao pedido de identificação (chave errada ou Smart Life aberto)');
+    if(!ok) throw new Error('A trena não respondeu à chave local. Confira o vínculo e se outro app está conectado.');
+    if(!this.info||!this.info.bound) throw new Error('Vínculo não confirmado. Nenhuma nova chave será gravada na trena.');
     const req=new Uint8Array(44); req.set(concatB(enc8(this.uuid),this.key6,enc8(this.devId)).slice(0,44));
     await this.send(1,req,0,6000);
     this.paired=true;
@@ -698,12 +703,18 @@ class TuyaSession{
   }
   close(){this.closed=true; for(const [,w] of this.waits){clearTimeout(w.t); w.rej(new Error('desconectada'));} this.waits.clear();}
   onNotify(bytes){
+    if(this.closed) return;
     let full; try{full=this.rx.push(bytes);}catch(e){this.log('Tuya: '+e.message); return;}
     if(!full) return;
     let m; try{m=tuyaParse(full,f=>this.keyFor(f));}catch(e){this.log('Tuya: não consegui decifrar ('+e.message+'). A chave está certa?'); return;}
+    if(this.paired&&m.flag===5){
+      if(!this.seen) this.seen=new Set();
+      if(this.seen.has(m.seq)) return;
+      this.seen.add(m.seq); if(this.seen.size>512) this.seen.delete(this.seen.values().next().value);
+    }
     this.handle(m);
   }
-  dps(list){if(list.length&&this.cb.onDP) this.cb.onDP(list);}
+  dps(list){if(this.paired&&list.length&&this.cb.onDP) this.cb.onDP(list);}
   handle({seq,respTo,code,data}){
     let result=0;
     switch(code){
@@ -722,10 +733,10 @@ class TuyaSession{
       case 0x8005: this.dps(tuyaParseAny(data,[tuyaTsEnd(data,3)],false)); this.reply(code,[...data.slice(0,3),0],seq); break;
       case 0x8006: case 0x8007: this.dps(tuyaParseAny(data,[7,5,4,3,0],true)); this.reply(code,[...data.slice(0,4),0],seq); break;
     }
-    if(this.cb.onPayload) this.cb.onPayload(code,data);
+    if(this.paired&&this.cb.onPayload) this.cb.onPayload(code,data);
     if(respTo){
       const w=this.waits.get(respTo);
-      if(w){clearTimeout(w.t); this.waits.delete(respTo);
+      if(w&&w.code===code){clearTimeout(w.t); this.waits.delete(respTo);
         if(result===0) w.res(result);
         else w.rej(new Error(code===1?`a trena recusou o pareamento (código ${result})`:`a trena respondeu com erro ${result}`));}
     }
@@ -743,34 +754,29 @@ const slug=s=>String(s||'projeto').normalize('NFD').replace(/[̀-ͯ]/g,'').repla
 /* ================= dados ================= */
 const KEY='trena-soares/v1';
 function seed(){
-  const p={id:uid(),nome:'Exemplo (pode apagar)',criado:Date.now(),rooms:[],meds:[]};
-  const sala=mkRoom('Sala'); sala.walls=[{len:4.2,turn:90},{len:3.6,turn:90}]; sala.h=2.8;
-  sala.ab=[{tipo:'Porta',w:0.8,hh:2.1,q:1},{tipo:'Janela',w:1.5,hh:1.2,q:1}];
-  const coz=mkRoom('Cozinha'); coz.walls=[{len:3.0,turn:90},{len:2.8,turn:90}]; coz.h=2.8; coz.x=4.2;
-  const va=mkRoom('Varanda','livre');
-  va.walls=[{len:4,turn:90},{len:3,turn:90},{len:1.5,turn:90},{len:1.2,turn:-90},{len:2.5,turn:90},{len:1.8,turn:90}];
-  va.h=2.6; va.y=3.6;
-  p.rooms=[sala,coz,va];
+  const p={id:uid(),nome:'Novo projeto',criado:Date.now(),rooms:[],meds:[]};
   return {projects:[p],cur:p.id,set:{}};
 }
 // Rodando pelo TrenaSoares.exe (servidor local): dados também vão para Documentos\Trena Soares\dados.json
 const DESKTOP=location.hostname==='127.0.0.1'&&location.port==='47811';
-let SLAPI=DESKTOP; // o servidor tem /api/smartlife (PC ou site na Vercel)
 const MOBILE=/iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
 function api(path,opt){opt=Object.assign({},opt||{}); opt.headers=Object.assign({'X-Trena':'1'},opt.headers||{}); return fetch(path,opt);}
 function normDB(d){
   if(!d||!Array.isArray(d.projects)||!d.projects.length) d=seed();
-  d.set=Object.assign({dedupe:true,auto:true,vib:true,uuids:[],rule:null,ruleSigs:[]},d.set||{});
+  d.set=Object.assign({auto:true,vib:true,uuids:[],rule:null,lastDevice:null},d.set||{});
+  // Regras antigas eram aprendidas sem garantir amostras distintas. Preservar como referência, sem interpretar automaticamente.
+  if(d.set.rule&&d.set.rule.validated!==true){d.set.previousRule=d.set.rule; d.set.rule=null;}
   return d;
 }
 let DB=null;
 try{DB=JSON.parse(localStorage.getItem(KEY));}catch(e){}
 DB=normDB(DB);
-let saveT=null, diskT=null, diskFail=false;
+let diskT=null, diskFail=false;
 function save(){
   DB.savedAt=Date.now();
-  clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}},150);
+  try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){toast('Armazenamento indisponível. Exporte um backup antes de fechar.');return false;}
   if(DESKTOP){clearTimeout(diskT);diskT=setTimeout(saveDisk,500);}
+  return true;
 }
 async function saveDisk(){
   try{
@@ -842,15 +848,15 @@ function applyToTarget(v){
   setVal(r,t,v); const d=`${r.nome} · ${fieldLabel(r,t)}`; advance(t); UI.room=r.id; ensureVisible(r); return d;
 }
 function onMeasure(v,src){
+  if(!Number.isFinite(v)||v<=0) return;
+  if(src==='trena'&&BT.tuyaChars&&v>50) return;
   v=Math.round(v*10000)/10000; const now=Date.now();
-  if(src==='trena'&&DB.set.dedupe&&UI.last&&UI.last.src==='trena'&&Math.abs(UI.last.v-v)<1e-6&&now-UI.last.t<700) return;
   const dest=applyToTarget(v);
   const p=P(); p.meds.unshift({id:uid(),v,t:now,src,dest});
-  if(p.meds.length>500) p.meds.length=500;
   UI.last={v,t:now,src};
-  save(); flashLCD();
+  const persisted=save(); flashLCD();
   if(DB.set.vib&&navigator.vibrate){try{navigator.vibrate(dest?[35,40,35]:70);}catch(e){}}
-  if(!dest) toast('Medida guardada em Medidas. Toque num campo para usar a próxima.');
+  if(persisted&&!dest) toast('Medida guardada em Medidas. Toque num campo para usar a próxima.');
   renderAll();
 }
 
@@ -970,17 +976,17 @@ function planMarkup(rooms,W,H,opt){
   for(const r of ordered){
     const g=geom(r), sel=r.id===opt.sel, S=g.pts.map(w2s), ptsStr=S.map(p=>`${r1(p.x)},${r1(p.y)}`).join(' ');
     const others=rooms.filter(o=>o.id!==r.id).map(o=>polys.get(o.id));
-    if(S.length>=3) fills+=`<polygon class="rfill${sel?' sel':''}" data-room="${r.id}" points="${ptsStr}"/>`;
+    if(S.length>=3) fills+=`<polygon class="rfill${sel?' sel':''}" data-room="${esc(r.id)}" points="${ptsStr}"/>`;
     let d='';
     for(const s of g.segs){const a=w2s(s.a),b=w2s(s.b); d+=`M${r1(a.x)} ${r1(a.y)}L${r1(b.x)} ${r1(b.y)}`;}
-    if(d){ walls+=`<path class="wall-l${sel?' sel':''}" d="${d}"/>`; if(!opt.exp) walls+=`<path class="rhit" data-room="${r.id}" d="${d}"/>`; }
+    if(d){ walls+=`<path class="wall-l${sel?' sel':''}" d="${d}"/>`; if(!opt.exp) walls+=`<path class="rhit" data-room="${esc(r.id)}" d="${d}"/>`; }
     if(g.close){const a=w2s(g.close.a),b=w2s(g.close.b); walls+=`<path class="closure" d="M${r1(a.x)} ${r1(a.y)}L${r1(b.x)} ${r1(b.y)}"/>`;}
     // parede compartilhada: só o cômodo selecionado mostra a cota (do lado de dentro)
     const inside=sel||opt.exp;
     for(const s of g.segs){const n=cotaN(s.a,s.b,g,others,probe,inside); if(n) over+=cotaSVG(w2s(s.a),w2s(s.b),n.nx,n.ny,nf(s.len,2),'');}
     if(g.close&&g.close.len>0.02){const n=cotaN(g.close.a,g.close.b,g,others,probe,inside); if(n) over+=cotaSVG(w2s(g.close.a),w2s(g.close.b),n.nx,n.ny,'≈'+nf(g.close.len,2),'cl');}
     const C=w2s(g.c);
-    if(!g.complete&&!opt.exp){const O=w2s({x:r.x||0,y:r.y||0}); over+=`<circle class="origin" cx="${r1(O.x)}" cy="${r1(O.y)}" r="4"/>`; if(!g.nseg) over+=`<circle class="rhit" data-room="${r.id}" cx="${r1(O.x)}" cy="${r1(O.y)}" r="2"/>`;}
+    if(!g.complete&&!opt.exp){const O=w2s({x:r.x||0,y:r.y||0}); over+=`<circle class="origin" cx="${r1(O.x)}" cy="${r1(O.y)}" r="4"/>`; if(!g.nseg) over+=`<circle class="rhit" data-room="${esc(r.id)}" cx="${r1(O.x)}" cy="${r1(O.y)}" r="2"/>`;}
     const lblY=g.nseg?C.y:C.y-14;
     over+=`<text class="rname" x="${r1(C.x)}" y="${r1(lblY-2)}" text-anchor="middle">${esc(r.nome)}</text>`;
     if(g.area>0) over+=`<text class="rarea" x="${r1(C.x)}" y="${r1(lblY+14)}" text-anchor="middle">${nf(g.area,2)} m²</text>`;
@@ -1088,14 +1094,14 @@ function turnSelect(i,val){
 }
 function cell(r,t,unit){
   const v=getVal(r,t), on=sameT(UI.target,Object.assign({room:r.id},t));
-  return `<button class="cell${on?' on':''}${v>0?' has':''}" data-act="cell" data-room="${r.id}" data-f="${t.f}" data-i="${t.i==null?'':t.i}" aria-pressed="${on}"><span class="cv">${v>0?nf(v):(on?'aguardando':'medir')}</span><span class="cu">${v>0?(unit||'m'):''}</span>${on?'<i class="beam"></i>':''}</button>`;
+  return `<button class="cell${on?' on':''}${v>0?' has':''}" data-act="cell" data-room="${esc(r.id)}" data-f="${t.f}" data-i="${t.i==null?'':t.i}" aria-pressed="${on}"><span class="cv">${v>0?nf(v):(on?'aguardando':'medir')}</span><span class="cu">${v>0?(unit||'m'):''}</span>${on?'<i class="beam"></i>':''}</button>`;
 }
 function curRoom(){const p=P(); let r=roomById(UI.room); if(!r&&p.rooms.length){r=p.rooms[0];UI.room=r.id;} return r;}
 function renderRoom(){
   const p=P(), el=$('#p-room'), r=curRoom();
   if(!r){el.innerHTML=`<div class="stack"><div class="empty"><p class="devname">Nenhum cômodo</p><p class="muted">Crie o primeiro cômodo e meça as paredes com a trena.</p><button class="btn primary" data-act="newRoom">+ Novo cômodo</button></div></div>`;return;}
   const T=totals(r), g=T.g;
-  const chips=p.rooms.map(x=>`<button class="chip${x.id===r.id?' on':''}" data-act="pick" data-id="${x.id}">${esc(x.nome)}</button>`).join('')+`<button class="chip add" data-act="newRoom">+ Novo</button>`;
+  const chips=p.rooms.map(x=>`<button class="chip${x.id===r.id?' on':''}" data-act="pick" data-id="${esc(x.id)}">${esc(x.nome)}</button>`).join('')+`<button class="chip add" data-act="newRoom">+ Novo</button>`;
   let walls='';
   if(r.tipo==='ret'){
     walls=`<div class="mrow"><span class="ml">Largura</span>${cell(r,{f:'w',i:0})}</div><div class="mrow"><span class="ml">Comprimento</span>${cell(r,{f:'w',i:1})}</div>`;
@@ -1106,7 +1112,7 @@ function renderRoom(){
   }
   const abs=(r.ab||[]).map((a,i)=>`<div class="ab">
       <select data-act="abTipo" data-i="${i}" aria-label="Tipo da abertura ${i+1}">${['Porta','Janela','Vão','Outro'].map(n=>`<option${n===a.tipo?' selected':''}>${n}</option>`).join('')}</select>
-      <div class="abq"><label>qtd <input type="number" min="1" step="1" inputmode="numeric" data-act="abQ" data-i="${i}" value="${a.q||1}" id="abq-${r.id}-${i}"></label><button class="x" data-act="delOpen" data-i="${i}" aria-label="Remover abertura">×</button></div>
+      <div class="abq"><label>qtd <input type="number" min="1" step="1" inputmode="numeric" data-act="abQ" data-i="${i}" value="${esc(a.q||1)}" id="abq-${esc(r.id)}-${i}"></label><button class="x" data-act="delOpen" data-i="${i}" aria-label="Remover abertura">×</button></div>
       <div><small>largura</small>${cell(r,{f:'ow',i})}</div><div><small>altura</small>${cell(r,{f:'oh',i})}</div>
     </div>`).join('');
   let note='';
@@ -1140,12 +1146,12 @@ function renderRoom(){
 /* ================= medidas ================= */
 function renderMeas(){
   const p=P(), el=$('#p-meas'), today=new Date().toDateString();
-  if(!p.meds.length){el.innerHTML=`<div class="stack"><div class="empty"><p class="devname">Sem medidas</p><p class="muted">Tudo que a trena mandar fica aqui, mesmo sem campo escolhido. Use “Simular” no topo para testar.</p></div></div>`;return;}
+  if(!p.meds.length){el.innerHTML=`<div class="stack"><div class="empty"><p class="devname">Sem medidas</p><p class="muted">As medições recebidas e digitadas aparecem aqui, mesmo sem um campo escolhido.</p></div></div>`;return;}
   const src={trena:'trena',manual:'digitada',simulado:'simulada'};
   el.innerHTML=`<div class="stack"><div class="cardhead"><h3 class="sec">${p.meds.length} medidas · ${esc(p.nome)}</h3><button class="btn danger" data-act="clearMeds">Limpar</button></div>
   <ul class="mlist">${p.meds.map(m=>{const d=new Date(m.t);const when=d.toDateString()===today?hms(m.t):d.toLocaleDateString('pt-BR')+' '+hms(m.t);
-    return `<li><div class="mv">${nf(m.v)} <small>m</small></div><div class="mm">${when} · ${src[m.src]||m.src} · ${m.dest?esc(m.dest):'não usada'}</div>
-    <div class="mb"><button class="btn" data-act="useMed" data-id="${m.id}" ${UI.target?'':'disabled'} title="Lança no campo ativo">Usar</button><button class="btn" data-act="copyMed" data-id="${m.id}">Copiar</button><button class="x" data-act="delMed" data-id="${m.id}" aria-label="Apagar">×</button></div></li>`;}).join('')}</ul></div>`;
+    return `<li><div class="mv">${nf(m.v)} <small>m</small></div><div class="mm">${when} · ${esc(src[m.src]||m.src)} · ${m.dest?esc(m.dest):'não usada'}</div>
+    <div class="mb"><button class="btn" data-act="useMed" data-id="${esc(m.id)}" ${UI.target?'':'disabled'} title="Lança no campo ativo">Usar</button><button class="btn" data-act="copyMed" data-id="${esc(m.id)}">Copiar</button><button class="x" data-act="delMed" data-id="${esc(m.id)}" aria-label="Apagar">×</button></div></li>`;}).join('')}</ul></div>`;
 }
 
 /* ================= Bluetooth ================= */
@@ -1157,13 +1163,15 @@ const SVC=[...['ffe0','ffe5','fff0','ffb0','ffc0','ffd0','ff00','ff10','ff12','f
 const allServices=()=>[...new Set([...SVC,...(DB.set.uuids||[])])];
 const BT={device:null,server:null,tree:[],chars:[],packets:[],lines:[],tbuf:{},tt:{},info:{},busy:false,known:[],
   tuyaChars:null,tuya:null,tuyaState:'',tuyaErr:'',tuyaInfo:null,dps:[],tuyaHint:false,cloud:null};
-let manualOff=false, reconnecting=false, wl=null;
+let manualOff=false, reconnecting=false, wl=null, connectionTask=null, connectionEpoch=0;
+let learning=null;
+const isMeterName=n=>/^(TY|MILESEEY|D5T|D5\b|DP20|DISTO|LEICA|GLM|BOSCH)/i.test(n||'');
 const btSupported=()=>!!(navigator.bluetooth&&navigator.bluetooth.requestDevice);
 const shortU=u=>{const m=/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i.exec(u);return m?m[1].toUpperCase():u.slice(0,8);};
 const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 function btReason(){
   if(!window.isSecureContext) return 'Abra o app por um endereço https:// (arquivo aberto direto do celular não libera o Bluetooth).';
-  if(isIOS) return 'No iPhone, Safari e Chrome não têm Bluetooth Web. Instale o navegador Bluefy (grátis na App Store) e abra este endereço nele.';
+  if(isIOS) return 'No iPhone/iPad, esta versão PWA permite projetos, edição e medições manuais. Safari e Chrome não disponibilizam Bluetooth BLE ao site.';
   return 'Use o Google Chrome (Android, Windows, Mac) ou o Microsoft Edge.';
 }
 function setConn(state,txt){
@@ -1172,49 +1180,94 @@ function setConn(state,txt){
   if(curSide()==='dev') renderDev();
 }
 function logEvt(msg){BT.packets.unshift({t:Date.now(),evt:msg}); if(BT.packets.length>120) BT.packets.length=120; updateConsole();}
-function withTimeout(pr,ms){return Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error('tempo esgotado')),ms))]);}
+function withTimeout(pr,ms){let timer;return Promise.race([pr,new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('tempo esgotado')),ms);})]).finally(()=>clearTimeout(timer));}
 async function keepAwake(on){
   try{
     if(on&&'wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen'); wl.addEventListener('release',()=>{wl=null;});}
     else if(!on&&wl){await wl.release(); wl=null;}
   }catch(e){}
 }
-async function btConnect(){
-  if(!btSupported()){setTab('dev'); toast('Bluetooth indisponível neste navegador'); return;}
+async function btConnect(broad=false){
+  if(!btSupported()){setTab('dev'); toast('Bluetooth não disponível neste navegador'); return;}
+  if(BT.busy||connectionTask||BT.server?.connected) return;
   let dev;
-  try{dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:allServices()});}
-  catch(e){
-    if(/adapter|adaptador/i.test(e.message||'')) toast('Bluetooth do computador desligado ou sem adaptador. Ligue em Configurações > Bluetooth.');
-    else if(e.name==='NotFoundError') toast('Nenhuma trena escolhida');
-    else{toast(e.name==='SecurityError'?'Bluetooth bloqueado aqui. Abra o app direto no Chrome, por https.':'Erro: '+e.message); logEvt('Erro: '+e.message);}
+  setConn('busy','Procurando…');
+  try{
+    const filters=[...['TY','MILESEEY','Mileseey','D5','DP20','DISTO','Leica','GLM','Bosch'].map(namePrefix=>({namePrefix})),...TUYA.SERVICES.map(u=>({services:[u]}))];
+    dev=await navigator.bluetooth.requestDevice(broad?{acceptAllDevices:true,optionalServices:allServices()}:{filters,optionalServices:allServices()});
+  }catch(e){
+    setConn('off'); setTab('dev');
+    toast(e.name==='NotFoundError'?'Nenhuma trena selecionada. Ligue a trena e tente novamente.':'Busca Bluetooth: '+e.message);
     return;
   }
-  try{await attach(dev);}catch(e){setConn('off'); logEvt('Falha ao conectar: '+e.message); toast('Não conectou: '+e.message);}
+  manualOff=false; await attach(dev);
+}
+function clearConnection(){
+  if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
+  for(const c of BT.chars){if(c.handler) c.c.removeEventListener('characteristicvaluechanged',c.handler);}
+  for(const timer of Object.values(BT.tt)) clearTimeout(timer);
+  BT.tt={}; BT.tbuf={}; BT.server=null; BT.tree=[]; BT.chars=[]; BT.tuyaChars=null;
+  BT.tuyaState=''; BT.tuyaInfo=null; BT.tuyaErr=''; BT.tuyaHint=false; BT.info={}; BT.dps=[]; BT.lines=[]; BT.packets=[]; learning=null;
 }
 async function attach(dev){
-  manualOff=false; BT.device=dev; BT.info={};
+  if(connectionTask||manualOff) return false;
+  if(BT.device&&BT.device!==dev){
+    BT.device.removeEventListener('gattserverdisconnected',onDisc);
+    try{BT.device.gatt.disconnect();}catch(e){}
+  }
+  clearConnection(); BT.device=dev;
+  const epoch=++connectionEpoch;
   dev.removeEventListener('gattserverdisconnected',onDisc); dev.addEventListener('gattserverdisconnected',onDisc);
-  setConn('busy','Conectando…'); logEvt(`Conectando a ${dev.name||dev.id}`);
-  BT.server=await withTimeout(dev.gatt.connect(),15000);
-  await discover();
-  setConn('on',connLabel()); logEvt('Conectado'); keepAwake(true);
-  if(!BT.known.some(d=>d.id===dev.id)) BT.known.unshift(dev);
-  if(!BT.tuyaChars) toast(BT.chars.some(c=>c.live)?'Trena conectada. Pode medir.':'Conectada, mas sem canal de dados. Veja a aba Trena.');
+  connectionTask=(async()=>{
+    setConn('busy','Conectando…');
+    try{
+      const pending=dev.gatt.connect();
+      pending.then(server=>{if(epoch!==connectionEpoch&&BT.device===dev&&!connectionTask) server.disconnect();}).catch(()=>{});
+      const server=await withTimeout(pending,12000);
+      if(epoch!==connectionEpoch||manualOff){server.disconnect();return false;}
+      BT.server=server; await discover();
+      if(epoch!==connectionEpoch||!server.connected||manualOff) return false;
+      if(BT.tuyaChars||isMeterName(dev.name)||BT.chars.some(c=>c.uuid===LEICA_DIST||c.uuid===BOSCH_CH)){
+        DB.set.lastDevice={id:dev.id,name:dev.name||'Trena'}; save();
+      }
+      if(!BT.known.some(d=>d.id===dev.id)) BT.known.unshift(dev);
+      setConn('on',connLabel()); keepAwake(true);
+      if(!BT.tuyaChars&&!BT.chars.some(c=>c.live)){setTab('dev');toast('Conectada, sem canal de dados reconhecido.');}
+      return true;
+    }catch(e){
+      ++connectionEpoch;
+      dev.removeEventListener('gattserverdisconnected',onDisc);
+      try{dev.gatt.disconnect();}catch(_){}
+      clearConnection(); setConn('off'); setTab('dev');
+      logEvt('Falha ao conectar: '+e.message); toast('Não conectou: '+e.message); return false;
+    }
+  })();
+  try{return await connectionTask;}finally{connectionTask=null;}
 }
+function activeRule(){const r=DB.set.rule;return r&&r.validated===true&&r.deviceId===BT.device?.id?r:null;}
 function connLabel(){
-  const n=(BT.device&&BT.device.name)||'Trena';
-  if(!BT.tuyaChars) return n;
-  return n+({ok:' · pronta',handshake:' · liberando…',falta:' · falta a chave',erro:' · sem acesso'}[BT.tuyaState]||'');
+  if(BT.tuyaChars) return ({ok:activeRule()?'Pronta para medir':'Acesso OK · validar',handshake:'Autenticando…',falta:'Detectada · chave local',erro:'Detectada · sem acesso'}[BT.tuyaState]||'Detectada');
+  return BT.chars.some(c=>c.live)?'Conectada · ouvindo':'Conectada · sem dados';
 }
 function refreshConn(){if(BT.server&&BT.server.connected) setConn('on',connLabel()); else if(curSide()==='dev') renderDev();}
+async function reconnectSaved(){
+  if(!btSupported()||!navigator.bluetooth.getDevices||manualOff||BT.busy||connectionTask||BT.server?.connected) return;
+  try{
+    BT.known=await navigator.bluetooth.getDevices()||[];
+    const saved=BT.known.find(d=>d.id===DB.set.lastDevice?.id);
+    if(saved&&DB.set.auto&&!manualOff&&!BT.busy&&!connectionTask&&!BT.server?.connected) await attach(saved);
+    else if(curSide()==='dev') renderDev();
+  }catch(e){if(curSide()==='dev') renderDev();}
+}
 async function startTuya(){
   if(!BT.tuyaChars||!(BT.server&&BT.server.connected)) return;
   if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
   const cr=DB.set.tuya;
+  if(cr?.deviceId&&cr.deviceId!==BT.device?.id){BT.tuyaState='falta';refreshConn();toast('A chave salva pertence a outra trena.');return;}
   if(!cr||!cr.id||!cr.uuid||!cr.key){
     BT.tuyaState='falta'; refreshConn();
-    logEvt('Trena Tuya conectada, mas falta a chave dela (quadro "Chave da trena").');
-    toast('A trena conectou, mas falta a chave dela. Preencha em "Chave da trena".'); setTab('dev'); return;
+    logEvt('Tuya BLE identificada, sem credencial local salva.');
+    toast('Bluetooth localizado. A chave do vínculo existente ainda não está salva neste navegador.'); setTab('dev'); return;
   }
   const w=BT.tuyaChars.w;
   const write=async b=>{if(w.props.includes('writeWithoutResponse')&&w.c.writeValueWithoutResponse) await w.c.writeValueWithoutResponse(b); else await w.c.writeValue(b);};
@@ -1223,10 +1276,12 @@ async function startTuya(){
   try{
     const info=await s.start(); if(BT.tuya!==s) return;
     BT.tuyaState='ok'; BT.tuyaInfo=info;
+    if(!cr.deviceId){cr.deviceId=BT.device.id;save();}
     logEvt(`Trena liberada (firmware ${info?info.fw:'?'}, protocolo ${info?info.proto:'?'}). Pode medir.`);
-    toast(DB.set.rule&&DB.set.rule.type==='tuyadp'?'Trena pronta. Pode medir.':'Trena liberada. Meça uma vez e ensine o valor do visor (aba Trena).');
+    toast(activeRule()?'Trena pronta. Pode medir.':'Acesso confirmado. Faça uma medida para validar o formato.');
   }catch(e){
     if(BT.tuya!==s) return;
+    s.close(); BT.tuya=null;
     BT.tuyaState='erro'; BT.tuyaErr=e.message; logEvt('Tuya: '+e.message);
     toast('A trena não liberou: '+e.message);
   }
@@ -1234,105 +1289,38 @@ async function startTuya(){
 }
 const DPTYPE=['raw','sim/não','valor','texto','opção','bits'];
 function onTuyaDP(list){
-  const rule=DB.set.rule, now=Date.now(); let used=false;
+  const rule=activeRule(), now=Date.now(); let used=false;
   for(const dp of list){
     BT.dps.unshift({t:now,id:dp.id,type:dp.type,value:dp.value});
     const shown=dp.value instanceof Uint8Array?toHex(dp.value):String(dp.value);
     let v=null;
-    if(rule&&rule.type==='tuyadp'&&rule.dp===dp.id&&typeof dp.value==='number') v=Math.round(dp.value*rule.scale*1e5)/1e5;
+    if(rule&&rule.type==='tuyadp'&&rule.dp===dp.id&&dp.type===2&&typeof dp.value==='number') v=Math.round(dp.value*rule.scale*1e5)/1e5;
     BT.packets.unshift({t:now,ch:'tuya',bytes:null,hex:`dado ${dp.id} (${DPTYPE[dp.type]||dp.type}) = ${shown}`,ascii:'',val:v,how:v!=null?'formato aprendido':(typeof dp.value==='number'?'ensine o valor do visor':'—')});
-    if(v!=null&&v>0&&v<300){onMeasure(v,'trena'); used=true;}
+    if(v!=null&&v>0&&v<=50){onMeasure(v,'trena'); used=true;}
   }
   if(BT.dps.length>40) BT.dps.length=40;
   if(BT.packets.length>120) BT.packets.length=120;
   if(!used&&!(rule&&rule.type==='tuyadp')&&list.some(d=>typeof d.value==='number')&&!BT.tuyaHint){
-    BT.tuyaHint=true; toast('A trena mandou a medida. Digite o valor do visor em "Ensinar o formato" (aba Trena).');
+    BT.tuyaHint=true; toast('Dados recebidos. Confirme a distância do visor em Validar leitura.');
   }
   updateConsole();
 }
 function onTuyaPayload(code,data){
   if(code<0x8000) return;
   BT.packets.unshift({t:Date.now(),ch:'tuya-raw',bytes:data,hex:`msg ${code.toString(16)} · ${toHex(data)}`,ascii:toAscii(data),val:null,how:'decifrado'});
-  const rule=DB.set.rule;
+  const rule=activeRule();
   if(rule&&rule.ch==='tuya-raw'&&ruleMatches(rule,data)){const v=applyRule(rule,data); if(v!=null){BT.packets[0].val=v; BT.packets[0].how='formato aprendido'; onMeasure(v,'trena');}}
   if(BT.packets.length>120) BT.packets.length=120;
   updateConsole();
 }
 function saveTuya(cr,silent){
-  DB.set.tuya={id:String(cr.id||'').trim(),uuid:String(cr.uuid||'').trim(),key:String(cr.key||'').trim(),nome:cr.nome||''};
+  DB.set.tuya={id:String(cr.id||'').trim(),uuid:String(cr.uuid||'').trim(),key:String(cr.key||'').trim(),nome:cr.nome||'',deviceId:BT.device?.id||null};
   save();
   [['tyId','id'],['tyUuid','uuid'],['tyKey','key']].forEach(([el,k])=>{const i=$('#'+el); if(i) i.value=DB.set.tuya[k];});
-  if(!silent) toast(BT.tuyaChars?'Chave salva. Liberando a trena…':'Chave salva. Agora conecte a trena.');
+  if(!silent) toast(BT.tuyaChars?'Chave salva. Verificando vínculo…':'Chave salva. Agora conecte a trena.');
   if(BT.tuyaChars) startTuya(); else renderDev();
 }
-async function tuyaCloudFetch(){
-  const accessId=$('#taId').value.trim(), accessSecret=$('#taSecret').value.trim(), regiao=$('#taReg').value;
-  if(!accessId||!accessSecret){toast('Preencha o Access ID e o Access Secret'); return;}
-  DB.set.tuyaConta={accessId,regiao}; save();
-  BT.cloud={loading:true}; renderDev();
-  try{
-    const r=await api('/api/tuya/dispositivos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accessId,accessSecret,regiao})});
-    const j=await r.json().catch(()=>({erro:'resposta inválida'}));
-    if(!r.ok) throw new Error(j.erro||('HTTP '+r.status));
-    BT.cloud={list:j.dispositivos||[]};
-    if(!BT.cloud.list.length) BT.cloud.msg='Nenhum aparelho na conta. Confira se vinculou o Smart Life ao projeto (Devices › Link App Account) e o data center.';
-  }catch(e){BT.cloud={msg:'Não deu certo: '+e.message};}
-  renderDev();
-}
-async function apiJSON(path,body){
-  const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
-  const j=await r.json().catch(()=>({erro:'resposta inválida'}));
-  if(!r.ok) throw new Error(j.erro||('HTTP '+r.status));
-  return j;
-}
-const SL={st:'',qr:'',msg:'',list:null,conta:'',gen:0,timer:null,t0:0};
-function slStop(){clearTimeout(SL.timer); SL.timer=null; SL.gen++;}
-async function slStart(){
-  const inp=$('#slCode'); const codigo=(inp?inp.value:'').replace(/\s+/g,'');
-  if(!/^[A-Za-z0-9]{4,32}$/.test(codigo)){toast('Digite o Código do usuário do Smart Life'); return;}
-  DB.set.slCode=codigo; save();
-  slStop(); const gen=SL.gen;
-  Object.assign(SL,{st:'gerando',qr:'',msg:'',list:null,conta:''}); renderDev();
-  try{
-    const j=await apiJSON('/api/smartlife/qr',{codigo});
-    if(gen!==SL.gen) return;
-    Object.assign(SL,{st:'qr',qr:j.qr,token:j.token||'',code:codigo,t0:Date.now()}); renderDev();
-    const qb=$('.qrbox'); if(qb) qb.scrollIntoView({block:'center',behavior:'smooth'});
-    SL.timer=setTimeout(()=>slPoll(gen),3000);
-  }catch(e){if(gen!==SL.gen) return; Object.assign(SL,{st:'erro',msg:e.message}); renderDev();}
-}
-async function slPoll(gen){
-  if(gen!==SL.gen||SL.st!=='qr') return;
-  if(Date.now()-SL.t0>4*60*1000){
-    slStop(); Object.assign(SL,{st:'erro',qr:'',msg:'O QR expirou sem confirmação. Clique em Gerar QR de novo.'});
-    api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev(); return;
-  }
-  try{
-    const devId=(($('#tyId')||{}).value||(DB.set.tuya||{}).id||'').trim();
-    const j=await apiJSON('/api/smartlife/aguardar',{deviceId:devId,token:SL.token,codigo:SL.code});
-    if(gen!==SL.gen) return;
-    if(j.aguardando){SL.timer=setTimeout(()=>slPoll(gen),2500); return;}
-    Object.assign(SL,{st:'ok',qr:'',list:j.dispositivos||[],conta:j.conta||'',diag:j.diag||null,devId});
-    logEvt(`Smart Life: ${SL.list.length} aparelho(s) na conta`+(j.diag?` · casas: ${(j.diag.casas||[]).join(', ')||'nenhuma'} · por casa: ${(j.diag.porCasa||[]).join(', ')||'-'}${j.diag.direta?' · busca direta: '+j.diag.direta:''}`:''));
-    const prontos=SL.list.filter(d=>d.uuid&&d.local_key);
-    if(prontos.length===1){
-      const d=prontos[0];
-      saveTuya({id:d.id,uuid:d.uuid,key:d.local_key,nome:d.nome},true);
-      toast('Chave da trena salva: '+(d.nome||d.id));
-    }
-    renderDev();
-  }catch(e){if(gen!==SL.gen) return; slStop(); Object.assign(SL,{st:'erro',qr:'',msg:e.message}); renderDev();}
-}
-function slDiagHTML(){
-  const g=SL.diag; if(!g) return '';
-  const casas=(g.casas||[]).map((c,i)=>`“${esc(c)}” (${(g.porCasa||[])[i]??0} aparelho${((g.porCasa||[])[i]??0)===1?'':'s'})`).join(', ');
-  return `<br>Casas na conta: ${casas||'nenhuma'}.${SL.devId?`<br>Busca direta pela trena ${esc(SL.devId)}: ${esc(g.direta||'não feita')}.`:''}<br>Ou seja: o Smart Life mostra a trena no celular, mas ela não está registrada na nuvem desta conta.`;
-}
-function parseKeyLine(t){const m=String(t||'').match(/TRENA:([A-Za-z0-9]{6,40})\|([^|\s]{4,64})\|([^|\s]{6,64})/); return m?{id:m[1],uuid:m[2],key:m[3]}:null;}
-function slListHTML(list,src){
-  return `<ul class="tylist">${list.map((d,i)=>`<li><div><b>${esc(d.nome||d.id)}</b><small>${esc([d.produto,d.casa,d.online?'online':'',d.id].filter(Boolean).join(' · '))}</small></div>${(DB.set.tuya||{}).id===d.id&&(DB.set.tuya||{}).key===d.local_key?'<span class="pill s-saved">Em uso</span>':`<button class="btn primary" data-act="tuyaUse" data-src="${src}" data-i="${i}" ${d.local_key&&d.uuid?'':'disabled'}>Usar</button>`}</li>`).join('')}</ul>`;
-}
-const handlers={};
+function parseKeyLine(t){const m=String(t||'').match(/^TRENA:([A-Za-z0-9]{6,40})\|([^|\s]{4,64})\|([^|\s]{6,64})$/);return m?{id:m[1],uuid:m[2],key:m[3]}:null;}
 async function discover(){
   BT.tree=[]; BT.chars=[]; let services=[];
   try{services=await BT.server.getPrimaryServices();}catch(e){logEvt('Nenhum serviço conhecido: '+e.message);}
@@ -1342,11 +1330,11 @@ async function discover(){
     try{cs=await s.getCharacteristics();}catch(e){}
     for(const c of cs){
       const p=c.properties, props=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);
-      const info={uuid:c.uuid,props,c,live:false}; node.chars.push(info); BT.chars.push(info);
+      const info={uuid:c.uuid,service:s.uuid,props,c,live:false}; node.chars.push(info); BT.chars.push(info);
       if(p.notify||p.indicate){
         try{
-          if(!handlers[c.uuid]) handlers[c.uuid]=ev=>onPacket(c.uuid,ev.target.value);
-          c.addEventListener('characteristicvaluechanged',handlers[c.uuid]);
+          info.handler=ev=>{if(BT.chars.includes(info)) onPacket(c.uuid,ev.target.value);};
+          c.addEventListener('characteristicvaluechanged',info.handler);
           await c.startNotifications(); info.live=true;
         }catch(e){info.err=e.message;}
       }
@@ -1361,10 +1349,10 @@ async function discover(){
     BT.tree.push(node);
   }
   logEvt(`${services.length} serviço(s), ${BT.chars.filter(c=>c.live).length} canal(is) ouvindo`);
-  const nC=BT.chars.find(c=>TUYA.NOTIFY.includes(c.uuid)), wC=BT.chars.find(c=>TUYA.WRITE.includes(c.uuid));
+  const nC=BT.chars.find(c=>TUYA.SERVICES.includes(c.service)&&TUYA.NOTIFY.includes(c.uuid)&&c.live), wC=nC&&BT.chars.find(c=>c.service===nC.service&&TUYA.WRITE.includes(c.uuid)&&c.props.some(p=>p.startsWith('write')));
   if(BT.tuya){BT.tuya.close(); BT.tuya=null;}
   BT.tuyaChars=nC&&wC?{n:nC,w:wC}:null;
-  if(BT.tuyaChars){logEvt('Trena com Bluetooth Tuya (dados criptografados)'); startTuya();}
+  if(BT.tuyaChars){logEvt('Serviços Tuya BLE identificados.'); await startTuya();}
   if(BT.chars.some(c=>c.uuid===LEICA_DIST&&c.live)) logEvt('Leica DISTO reconhecida: a medida cai sozinha');
   const bosch=BT.chars.find(c=>c.uuid===BOSCH_CH);
   if(bosch){
@@ -1375,19 +1363,27 @@ async function discover(){
   else if(!services.length&&/^TY/i.test((BT.device&&BT.device.name)||'')) logEvt('Trena Tuya sem serviços visíveis. Desconecte e procure de novo (a lista de serviços foi atualizada).');
   if(curSide()==='dev') renderDev();
 }
-async function onDisc(){
-  BT.server=null; keepAwake(false); logEvt('Desconectado');
-  if(BT.tuya){BT.tuya.close(); BT.tuya=null;} if(BT.tuyaChars) BT.tuyaState='';
-  if(manualOff||!DB.set.auto||!BT.device||reconnecting){setConn('off'); return;}
+async function onDisc(e){
+  if(e?.target&&e.target!==BT.device) return;
+  const dev=BT.device;
+  ++connectionEpoch; clearConnection(); keepAwake(false); logEvt('Desconectada');
+  setConn('off');
+  if(manualOff||!DB.set.auto||!dev||reconnecting||connectionTask||dev.id!==DB.set.lastDevice?.id) return;
   reconnecting=true;
-  for(let k=1;k<=5;k++){
-    setConn('busy',`Reconectando ${k}/5…`); await sleep(700*k);
-    if(manualOff) break;
-    try{BT.server=await withTimeout(BT.device.gatt.connect(),10000); await discover(); setConn('on',connLabel()); keepAwake(true); if(!BT.tuyaChars) toast('Trena reconectada'); reconnecting=false; return;}catch(e){}
-  }
-  reconnecting=false; setConn('off'); toast('Trena desconectada');
+  try{
+    for(let k=1;k<=3;k++){
+      if(manualOff) break;
+      setConn('busy',`Reconectando ${k}/3…`); await sleep(800*k);
+      if(manualOff||!DB.set.auto) break;
+      if(await attach(dev)) return;
+    }
+  }finally{reconnecting=false;if(!BT.server?.connected)setConn('off');}
 }
-function btDisconnect(){manualOff=true; try{BT.device&&BT.device.gatt.disconnect();}catch(e){} setConn('off');}
+function btDisconnect(){
+  manualOff=true; ++connectionEpoch;
+  try{BT.device?.gatt.disconnect();}catch(e){}
+  clearConnection(); keepAwake(false); setConn('off');
+}
 /* Trenas com Bluetooth aberto (sem chave): Leica DISTO e Bosch GLM-C.
    Formatos de fontes públicas da comunidade; confirmar com a trena na mão. */
 const LEICA_DIST='3ab10101-f831-4395-b29d-570977d5bf94', BOSCH_CH='02a6c0d1-0451-4000-b000-fb3210111989';
@@ -1400,15 +1396,15 @@ function knownDriver(uuid,b){
 function onPacket(uuid,dv){
   const bytes=new Uint8Array(dv.buffer.slice(dv.byteOffset,dv.byteOffset+dv.byteLength));
   const pk={t:Date.now(),ch:uuid,bytes,hex:toHex(bytes),ascii:toAscii(bytes),val:null,how:'desconhecido'};
-  if(BT.tuyaChars&&uuid===BT.tuyaChars.n.uuid){
+  if(TUYA.NOTIFY.includes(uuid)){
     pk.bytes=null; pk.how=BT.tuya?'cifrado (Tuya)':'cifrado · falta a chave';
     BT.packets.unshift(pk); if(BT.packets.length>120) BT.packets.length=120;
-    if(BT.tuya) BT.tuya.onNotify(bytes);
+    if(BT.tuya&&BT.tuyaChars?.n.uuid===uuid) BT.tuya.onNotify(bytes);
     updateConsole(); return;
   }
   BT.packets.unshift(pk); if(BT.packets.length>120) BT.packets.length=120;
-  const rule=DB.set.rule;
-  if(!(rule&&rule.ch===uuid)){
+  const rule=activeRule();
+  if(!BT.tuyaChars&&!(rule&&rule.ch===uuid)){
     const kv=knownDriver(uuid,bytes);
     if(kv){pk.val=Math.round(kv.v*10000)/10000; pk.how=kv.how; updateConsole(); onMeasure(kv.v,'trena'); return;}
   }
@@ -1416,7 +1412,7 @@ function onPacket(uuid,dv){
     const v=applyRule(rule,bytes);
     if(v!=null){pk.val=v; pk.how='formato aprendido'; updateConsole(); onMeasure(v,'trena'); return;}
   }
-  if(isTextual(bytes)){pk.how='texto'; onText(uuid,new TextDecoder().decode(bytes),pk);}
+  if(!BT.tuyaChars&&isTextual(bytes)){pk.how='texto'; onText(uuid,new TextDecoder().decode(bytes),pk);}
   updateConsole();
 }
 function onText(uuid,str,pk){
@@ -1427,9 +1423,9 @@ function onText(uuid,str,pk){
 }
 function onLine(uuid,ln,pk){
   BT.lines.unshift({t:Date.now(),ch:uuid,text:ln}); if(BT.lines.length>20) BT.lines.length=20;
-  const rule=DB.set.rule; let v=null;
+  const rule=activeRule(); let v=null;
   if(rule&&rule.type==='ascii'&&rule.ch===uuid){const nums=ln.match(NUMRE)||[]; if(nums[rule.nth]!=null) v=parseFloat(nums[rule.nth].replace(',','.'))*rule.scale;}
-  else v=parseTextMeasure(ln);
+  else if(/^\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|m|ft|in)\s*$/i.test(ln)) v=parseTextMeasure(ln);
   if(pk){pk.how=v!=null?'texto lido':'texto sem medida'; if(v!=null) pk.val=v;}
   updateConsole();
   if(v!=null&&v>0&&v<300) onMeasure(v,'trena');
@@ -1438,144 +1434,94 @@ function consoleHTML(){
   const list=BT.packets.slice(0,60);
   if(!list.length) return '<p class="muted small" style="padding:8px 0">Nada recebido ainda. Conecte a trena e faça uma medição: cada pacote aparece aqui.</p>';
   return list.map(pk=>pk.evt?`<div class="pk evt"><span class="tm">${hms(pk.t)}</span><span class="hx">${esc(pk.evt)}</span></div>`:
-    `<div class="pk"><span class="tm">${hms(pk.t)}</span><span class="hx">${shortU(pk.ch)} · ${pk.hex}</span><span class="as">${esc(pk.ascii)}</span><span class="vl${pk.val==null?' unk':''}">${pk.val!=null?nf(pk.val)+' m · '+pk.how:pk.how}</span></div>`).join('');
+    `<div class="pk"><span class="tm">${hms(pk.t)}</span><span class="hx">${esc(shortU(pk.ch))} · ${esc(pk.hex)}</span><span class="as">${esc(pk.ascii)}</span><span class="vl${pk.val==null?' unk':''}">${pk.val!=null?nf(pk.val)+' m · '+pk.how:pk.how}</span></div>`).join('');
 }
 function updateConsole(){if(curSide()!=='dev') return; const c=$('#console'); if(c) c.innerHTML=consoleHTML();}
 function treeHTML(){
   return `<ul class="tree">${BT.tree.map(s=>`<li>serviço ${shortU(s.uuid)}<ul>${s.chars.map(c=>`<li>${shortU(c.uuid)}${c.props.map(p=>`<span class="tag${p==='notify'&&c.live?' live':''}">${p}</span>`).join('')}${c.live?' <span class="tag live">ouvindo</span>':''}${c.err?` <span class="tag">${esc(c.err)}</span>`:''}</li>`).join('')}</ul></li>`).join('')}</ul>`;
 }
 function renderDev(){
-  const el=$('#p-dev'); const keep={};
-  ['learnV','uuidIn','cmdHex','tyId','tyUuid','tyKey','taId','taSecret','taReg','slCode'].forEach(id=>{const i=$('#'+id); if(i) keep[id]=i.value;});
+  const el=$('#p-dev'), keep={};
+  ['learnV','uuidIn','tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id);if(i)keep[id]=i.value;});
   const openDet=new Set($$('#p-dev details[data-k]').filter(d=>d.open).map(d=>d.dataset.k));
-  const tz=DB.set.tuya||{}, conta=DB.set.tuyaConta||{}, cl=BT.cloud;
-  const tst=BT.tuyaChars?({falta:'Conectada · falta a chave',handshake:'Liberando…',ok:'Liberada · pode medir',erro:'Não liberou'}[BT.tuyaState]||'Desconectada'):(tz.key?'Chave salva':'');
-  const regs=[['us','Américas (Brasil)'],['ueaz','Américas Leste'],['eu','Europa Central'],['weaz','Europa Oeste'],['cn','China'],['in','Índia']];
-  const tuyaCard=`<div class="card">
-    <div class="cardhead"><h3 class="sec">Chave da trena (Tuya)</h3>${tst?`<span class="pill s-${BT.tuyaChars?(BT.tuyaState||'off'):'saved'}">${esc(tst)}</span>`:''}</div>
-    <p class="small">A D5T aparece como <b>TY</b>: usa o Bluetooth da Tuya, que é criptografado. Para ler as medidas, o app precisa de 3 dados da trena que ficam na sua conta Smart Life. Pega uma vez só; depois funciona sem internet.</p>
-    ${BT.tuyaState==='erro'?`<div class="note warn">${esc(BT.tuyaErr)}. Confira os 3 dados e se o Smart Life está fechado no celular.</div>`:''}
-    ${SLAPI?`<details class="sub" data-k="sl" ${(!tz.key&&!openDet.size)||openDet.has('sl')||SL.st?'open':''}><summary>Pegar a chave pelo Smart Life (recomendado)</summary>
-      <ol class="small steps">
-        <li>No celular: Smart Life › <b>Eu</b> › engrenagem (Configurações) › <b>Conta e segurança</b> › <b>Código do usuário</b>.</li>
-        <li>Digite o código aqui e clique em <b>Gerar QR</b>.</li>
-        <li>No Smart Life, toque no ícone de leitura (canto de cima da aba Eu), leia o QR da tela e confirme. O celular pode mostrar “Home Assistant”: é o mesmo tipo de login, pode confirmar.</li>
-      </ol>
-      ${MOBILE?'<p class="hint">Neste celular o Smart Life não consegue ler a própria tela. Gere o QR no notebook ou iPad e leia com o celular; a chave aparece lá, e depois use Copiar e cole aqui. Se o leitor do seu Smart Life tiver opção de abrir uma foto, também dá para tirar um print do QR e escolher a foto.</p>':''}
-      <form id="slForm" class="learn"><input id="slCode" class="inp" value="${esc(DB.set.slCode||'')}" placeholder="Código do usuário" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn laser" type="submit" ${SL.st==='gerando'?'disabled':''}>${SL.st==='gerando'?'Gerando…':(SL.st==='qr'?'Gerar outro':'Gerar QR')}</button></form>
-      ${SL.st==='qr'?`<div class="qrbox"><img src="${SL.qr}" alt="QR code para ler com o Smart Life"><div><b>Leia com o Smart Life</b><span class="small wait">Aguardando a confirmação no celular…</span><span class="hint">Vale por poucos minutos. O app só lê a lista de aparelhos e encerra o acesso logo depois.</span><div class="btnrow"><button class="btn" type="button" data-act="slCancel">Cancelar</button></div></div></div>`:''}
-      ${SL.st==='erro'?`<div class="note warn">${esc(SL.msg)}</div>`:''}
-      ${SL.st==='ok'?(SL.list.length?`<p class="small">Conta ${esc(SL.conta||'Smart Life')}: ${SL.list.length} aparelho(s). ${SL.list.filter(d=>d.uuid&&d.local_key).length===1?'A chave já foi preenchida nos campos abaixo.':'Escolha a trena:'}</p>${slListHTML(SL.list,'sl')}`:`<div class="note warn"><b>Entrou na conta, mas a Tuya não mandou nenhum aparelho.</b> ${slDiagHTML()}</div>`):''}
-    </details>`:''}
-    ${DESKTOP?'':'<p class="hint">Já pegou a chave em outro aparelho? Lá, clique em <b>Copiar</b>, mande para você mesmo (WhatsApp, e-mail) e cole a linha inteira no campo ID do dispositivo: os 3 campos se preenchem sozinhos.</p>'}
-    <form id="tuyaForm" class="tyform">
-      <label class="fld"><span>ID do dispositivo (Device ID)</span><input id="tyId" value="${esc(tz.id||'')}" autocomplete="off" spellcheck="false"></label>
-      <label class="fld"><span>UUID</span><input id="tyUuid" value="${esc(tz.uuid||'')}" autocomplete="off" spellcheck="false"></label>
-      <label class="fld"><span>Local Key</span><input id="tyKey" value="${esc(tz.key||'')}" autocomplete="off" spellcheck="false"></label>
-      <div class="btnrow"><button class="btn primary" type="submit">Salvar chave</button>${tz.key?`<button class="btn" type="button" data-act="tuyaCopy">${DESKTOP?'Copiar para o celular':'Copiar'}</button>`:''}${BT.tuyaChars&&tz.key?'<button class="btn" type="button" data-act="tuyaRetry">Liberar de novo</button>':''}${tz.key?'<button class="btn danger" type="button" data-act="tuyaClear">Apagar</button>':''}</div>
-    </form>
-    ${DESKTOP?`<details class="sub" data-k="cloud" ${openDet.has('cloud')?'open':''}><summary>Pelo site de desenvolvedor da Tuya (alternativa)</summary>
-      <p class="small">Use o Access ID e o Access Secret do seu projeto em iot.tuya.com. O segredo não fica salvo.</p>
-      <form id="tuyaCloud" class="tyform">
-        <label class="fld"><span>Access ID / Client ID</span><input id="taId" value="${esc(conta.accessId||'')}" autocomplete="off" spellcheck="false"></label>
-        <label class="fld"><span>Access Secret / Client Secret</span><input id="taSecret" type="password" autocomplete="off"></label>
-        <label class="fld"><span>Data center do projeto</span><select id="taReg" class="inp">${regs.map(([v,l])=>`<option value="${v}"${(conta.regiao||'us')===v?' selected':''}>${l}</option>`).join('')}</select></label>
-        <div class="btnrow"><button class="btn laser" type="submit" ${cl&&cl.loading?'disabled':''}>${cl&&cl.loading?'Buscando…':'Buscar minhas trenas'}</button></div>
-      </form>
-      ${cl&&cl.msg?`<div class="note warn">${esc(cl.msg)}</div>`:''}
-      ${cl&&cl.list&&cl.list.length?slListHTML(cl.list,'cloud'):''}
-    </details>`:''}
-    ${SLAPI?'':`<details class="sub" data-k="how" ${openDet.has('how')?'open':''}><summary>Como conseguir os 3 dados (passo a passo)</summary><ol>
-      <li>Deixe a trena adicionada no app <b>Smart Life</b>. Não pareie com o ImageMeter: na D5T isso pode prender a trena nele.</li>
-      <li>No computador, crie uma conta grátis em <b>iot.tuya.com</b> (Tuya Developer Platform).</li>
-      <li>Cloud › Development › <b>Create Cloud Project</b>: Development Method “Smart Home”, Data Center <b>“Western America”</b> (contas do Brasil ficam aí).</li>
-      <li>Na tela de serviços, deixe autorizado o <b>IoT Core</b>.</li>
-      <li>Abra o projeto › <b>Devices</b> › <b>Link App Account</b> › Add App Account. No Smart Life: aba <b>Eu</b> › ícone de leitura no canto de cima › leia o QR code.</li>
-      <li>A trena aparece na lista. ${DESKTOP?'Copie o <b>Access ID</b> e o <b>Access Secret</b> (aba Overview do projeto) e use “Buscar automático” acima.':'Em Cloud › API Explorer › Device Management › “Query Device Details”, informe o Device ID e copie <b>id</b>, <b>uuid</b> e <b>local_key</b>.'}</li>
-      <li>Antes de conectar no app, <b>feche o Smart Life</b> no celular: a trena aceita um aparelho por vez.</li>
-      <li>Se remover a trena do Smart Life e adicionar de novo, a chave muda: busque outra vez.</li>
-    </ol></details>`}
-    ${DESKTOP?'<p class="hint">Antes de conectar a trena aqui, feche o Smart Life no celular: ela aceita um aparelho por vez. Se remover a trena do Smart Life e adicionar de novo, a chave muda: pegue outra vez.</p>':''}
-  </div>`;
-  const sup=btSupported(), on=!!(BT.server&&BT.server.connected), d=BT.device, rule=DB.set.rule;
-  const wr=BT.chars.filter(c=>c.props.includes('write')||c.props.includes('writeWithoutResponse'));
-  const meta=[on?'Conectada':(BT.busy?'Conectando…':'Desconectada'),BT.info.batt!=null?`bateria ${BT.info.batt}%`:'',BT.info.model||'',BT.info.fw?`firmware ${BT.info.fw}`:''].filter(Boolean).join(' · ');
+  const tz=DB.set.tuya||{}, sup=btSupported(), on=!!BT.server?.connected, d=BT.device, rule=activeRule();
+  const saved=BT.known.find(x=>x.id===DB.set.lastDevice?.id);
+  const status=BT.busy?'Conectando…':on?connLabel():'Desconectada';
   el.innerHTML=`<div class="stack">
-  ${!sup?`<div class="note warn"><b>Este navegador não acessa Bluetooth.</b> ${esc(btReason())} Enquanto isso, dá para usar tudo digitando as medidas.</div>`:''}
+  ${!sup?`<div class="note warn"><b>Bluetooth indisponível.</b> ${esc(btReason())}</div>`:''}
   <div class="card">
-    <h3 class="sec">Trena</h3>
-    <div><div class="devname">${esc(d&&d.name||'Nenhuma trena')}</div><div class="muted small">${esc(meta)}</div></div>
-    <div class="btnrow">${on?'<button class="btn" data-act="btOff">Desconectar</button>':`<button class="btn primary" data-act="btOn" ${sup&&!BT.busy?'':'disabled'}>Procurar trena</button>`}
-      ${!on&&BT.known.length&&!BT.busy?`<button class="btn" data-act="btKnown">Reconectar ${esc(BT.known[0].name||'última')}</button>`:''}</div>
-    <label class="chk"><input type="checkbox" id="set-auto" data-set="auto" ${DB.set.auto?'checked':''}> Reconectar sozinho se a conexão cair</label>
-    <label class="chk"><input type="checkbox" id="set-dedupe" data-set="dedupe" ${DB.set.dedupe?'checked':''}> Ignorar leitura repetida (mesmo valor em menos de 0,7 s)</label>
-    <label class="chk"><input type="checkbox" id="set-vib" data-set="vib" ${DB.set.vib?'checked':''}> Vibrar ao receber medida</label>
+    <div class="cardhead"><h3 class="sec">Bluetooth direto</h3><span class="small muted">PWA 1.3.0</span></div>
+    <div><div class="devname">${esc(d?.name||DB.set.lastDevice?.name||'Nenhuma trena')}</div><div class="muted small">${esc(status)}</div></div>
+    ${on?'<button class="btn" data-act="btOff">Desconectar</button>':`<button class="btn primary" data-act="btOn" ${sup&&!BT.busy?'':'disabled'}>Localizar trena</button>`}
+    ${!on&&saved&&!BT.busy?'<button class="btn" data-act="btKnown">Reconectar trena autorizada</button>':''}
+    <label class="chk"><input type="checkbox" id="set-auto" data-set="auto" ${DB.set.auto?'checked':''}> Reconectar automaticamente</label>
+    <p class="small muted">Ligue a trena, autorize a seleção no navegador e pressione MEAS. Não alteramos o vínculo existente.</p>
+    ${BT.tuyaState==='falta'?'<div class="note warn"><b>Bluetooth encontrado.</b> Este equipamento usa um vínculo criptografado. Para receber medidas, o site precisa dos dados do vínculo já existente. A busca Bluetooth não recupera a chave.</div>':''}
+    ${BT.tuyaState==='erro'?`<div class="note warn">${esc(BT.tuyaErr)}</div>`:''}
+    ${on&&BT.tuyaState==='ok'&&!rule?'<div class="note">Acesso confirmado. Faça uma leitura e compare com o visor em Validar leitura.</div>':''}
   </div>
-  ${tuyaCard}
-  <div class="card">
-    <h3 class="sec">Ensinar o formato da trena</h3>
-    <p class="small">Uma vez só: meça algo com a trena, digite aqui o valor que está no visor e toque em Aprender. O app descobre qual dado é a distância. Faça duas vezes, com medidas diferentes, para confirmar.</p>
-    <form class="learn" id="learnForm"><input id="learnV" class="inp" inputmode="decimal" placeholder="ex.: 3,457" autocomplete="off"><span>m</span><button class="btn laser" type="submit">Aprender</button></form>
-    ${rule?`<div class="note"><b>Formato salvo:</b> ${esc(describeRule(rule))}<div class="btnrow" style="margin-top:8px"><button class="btn" data-act="forget">Apagar formato</button></div></div>`:'<p class="hint">Nenhum formato salvo. Se a trena mandar texto (ex.: “3.457m”), o app já lê sozinho.</p>'}
-  </div>
-  <div class="card">
-    <div class="cardhead"><h3 class="sec">Registro de dados</h3><div class="btnrow"><button class="btn" data-act="copyLog">Copiar</button><button class="btn" data-act="clearLog">Limpar</button></div></div>
+  <details class="card" data-k="key" ${openDet.has('key')?'open':''}>
+    <summary>Credencial local existente ${tz.key?'· salva':''}</summary>
+    <p class="small">Importe somente dados que você já possui. Nenhum login externo, envio para servidor, reset ou novo pareamento é feito nesta PWA. A chave permanece no armazenamento local deste navegador.</p>
+    <form id="tuyaForm" class="tyform">
+      <label class="fld"><span>ID do dispositivo ou linha TRENA</span><input id="tyId" value="${esc(tz.id||'')}" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>UUID do dispositivo</span><input id="tyUuid" value="${esc(tz.uuid||'')}" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>Chave local</span><input id="tyKey" type="password" value="${esc(tz.key||'')}" autocomplete="off" spellcheck="false"></label>
+      <button class="btn primary" type="submit">Salvar dados locais</button>
+      ${BT.tuyaChars&&tz.key?'<button class="btn" type="button" data-act="tuyaRetry">Tentar acesso local</button>':''}
+      ${tz.key?'<button class="btn danger" type="button" data-act="tuyaClear">Apagar cópia local</button>':''}
+    </form>
+  </details>
+  <details class="card" data-k="learn" ${openDet.has('learn')||(BT.tuyaState==='ok'&&!rule)?'open':''}>
+    <summary>Validar leitura ${rule?'· confirmada':''}</summary>
+    <p class="small">Meça distâncias distintas, em metros, e informe o valor do visor após cada leitura. Só liberamos registro automático quando sobrar um único formato compatível.</p>
+    <form class="learn" id="learnForm"><input id="learnV" class="inp" inputmode="decimal" placeholder="ex.: 3,457" autocomplete="off"><span>m</span><button class="btn laser" type="submit">Validar</button></form>
+    ${learning?`<p class="hint">${learning.count} amostra(s) distintas, ${learning.candidates.size} hipótese(s) restantes.</p>`:''}
+    ${rule?`<div class="note">Formato: ${esc(describeRule(rule))}<button class="btn" data-act="forget">Revalidar</button></div>`:''}
+  </details>
+  <details class="card" data-k="diag" ${openDet.has('diag')?'open':''}>
+    <summary>Diagnóstico Bluetooth</summary>
+    ${!on?`<button class="btn" data-act="btBroad" ${sup&&!BT.busy?'':'disabled'}>Buscar também dispositivos sem nome</button>`:''}
+    <div class="btnrow"><button class="btn" data-act="copyLog">Copiar diagnóstico</button><button class="btn" data-act="clearLog">Limpar</button></div>
     <div class="console" id="console">${consoleHTML()}</div>
-  </div>
-  ${BT.tree.length?`<div class="card"><h3 class="sec">Serviços encontrados</h3>${treeHTML()}</div>`:''}
-  ${wr.length?`<div class="card"><h3 class="sec">Enviar comando</h3><p class="hint">Avançado: algumas trenas só mandam dados depois de um comando. Hex separado por espaço.</p>
-    <select id="cmdCh" class="inp">${wr.map(c=>`<option value="${c.uuid}">${shortU(c.uuid)} (${c.props.filter(p=>p.startsWith('write')).join(', ')})</option>`).join('')}</select>
-    <form class="learn" id="cmdForm"><input id="cmdHex" class="inp" placeholder="AA 55 01" autocomplete="off"><button class="btn" type="submit">Enviar</button></form></div>`:''}
-  <div class="card">
-    <h3 class="sec">UUIDs extras</h3>
-    <p class="small">Conectou e nada aparece no registro? Abra o app nRF Connect, conecte na trena, anote o UUID do serviço que tem “Notify” e adicione aqui. Depois toque em Procurar trena de novo.</p>
-    <form class="learn" id="uuidForm"><input id="uuidIn" class="inp" placeholder="ffe0 ou 128 bits" autocomplete="off"><button class="btn" type="submit">Adicionar</button></form>
-    ${(DB.set.uuids||[]).length?`<div class="uuids">${DB.set.uuids.map((u,i)=>`<div><span>${u}</span><button class="x" data-act="delUuid" data-i="${i}" aria-label="Remover">×</button></div>`).join('')}</div>`:''}
-  </div>
-  <details class="card"><summary>Como conectar a D5T</summary><ol>
-    <li>Preencha a <b>Chave da trena</b> (uma vez só).</li>
-    <li>Ligue a trena. O Bluetooth dela liga junto; o ícone pisca enquanto não conecta.</li>
-    <li>Feche o app Smart Life no celular. A trena aceita um aparelho por vez.</li>
-    <li>Clique em <b>Conectar trena</b> e escolha <b>TY</b> na lista.</li>
-    <li>Espere “Liberada · pode medir”. Escolha um campo (fica vermelho) e aperte o botão de medir da trena.</li>
-    <li>Na primeira medida, use <b>Ensinar o formato</b> com o valor do visor.</li>
-    <li>Android: Chrome. iPhone: navegador Bluefy. Computador: o programa TrenaSoares.exe, Chrome ou Edge.</li>
-  </ol></details>
+    ${BT.tree.length?treeHTML():''}
+    <form class="learn" id="uuidForm"><input id="uuidIn" class="inp" placeholder="Serviço extra (opcional)" autocomplete="off"><button class="btn" type="submit">Adicionar</button></form>
+    ${(DB.set.uuids||[]).length?`<div class="uuids">${DB.set.uuids.map((u,i)=>`<div><span>${esc(u)}</span><button class="x" data-act="delUuid" data-i="${i}" aria-label="Remover">×</button></div>`).join('')}</div>`:''}
+  </details>
   </div>`;
-  for(const id in keep){const i=$('#'+id); if(i) i.value=keep[id];}
-  $('#learnForm').addEventListener('submit',e=>{e.preventDefault(); doLearn();});
-  $('#uuidForm').addEventListener('submit',e=>{e.preventDefault(); addUuid();});
-  const cf=$('#cmdForm'); if(cf) cf.addEventListener('submit',e=>{e.preventDefault(); sendCmd();});
-  $('#tyId').addEventListener('paste',e=>{
-    const k=parseKeyLine((e.clipboardData||window.clipboardData).getData('text'));
-    if(!k) return; e.preventDefault(); saveTuya({...k,nome:(DB.set.tuya||{}).nome}); toast('Chave colada e salva');
-  });
+  for(const id in keep){const i=$('#'+id);if(i)i.value=keep[id];}
+  $('#learnForm').addEventListener('submit',e=>{e.preventDefault();doLearn();});
+  $('#uuidForm').addEventListener('submit',e=>{e.preventDefault();addUuid();});
+  $('#tyId').addEventListener('paste',e=>{const k=parseKeyLine(e.clipboardData?.getData('text'));if(k){e.preventDefault();saveTuya(k);}});
   $('#tuyaForm').addEventListener('submit',e=>{
     e.preventDefault();
-    const pk=parseKeyLine($('#tyId').value); if(pk){saveTuya({...pk,nome:(DB.set.tuya||{}).nome}); toast('Chave salva'); return;}
-    const cr={id:$('#tyId').value,uuid:$('#tyUuid').value,key:$('#tyKey').value,nome:(DB.set.tuya||{}).nome};
-    if(!cr.id.trim()||!cr.uuid.trim()||cr.key.trim().length<6){toast('Preencha os 3 dados (a Local Key tem pelo menos 6 caracteres)'); return;}
-    if(/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(cr.uuid.trim())){toast('Isso é o MAC da trena, não o UUID. Use “Pegar a chave pelo Smart Life”.'); return;}
+    const cr=parseKeyLine($('#tyId').value)||{id:$('#tyId').value.trim(),uuid:$('#tyUuid').value.trim(),key:$('#tyKey').value.trim()};
+    if(!cr.id||!cr.uuid||cr.key.length<6){toast('Informe os dados do vínculo que você já possui.');return;}
     saveTuya(cr);
   });
-  const tc=$('#tuyaCloud'); if(tc) tc.addEventListener('submit',e=>{e.preventDefault(); tuyaCloudFetch();});
-  const sf=$('#slForm'); if(sf) sf.addEventListener('submit',e=>{e.preventDefault(); slStart();});
 }
 function doLearn(){
-  const V=parseNum($('#learnV').value);
-  if(!(V>0)){toast('Digite o valor que aparece no visor'); return;}
-  const cands=learnFormat(V,BT.packets.filter(p=>p.bytes),BT.lines,BT.dps);
-  if(!cands.length){toast(`Não achei ${nf(V)} m nos últimos dados. Meça de novo e tente.`); return;}
-  const prev=new Set(DB.set.ruleSigs||[]);
-  let pick=cands.find(c=>prev.has(ruleSig(c.rule))), confirmed=!!pick;
-  if(!pick) pick=cands[0];
-  DB.set.rule=Object.assign({},pick.rule,{confirmed});
-  DB.set.ruleSigs=cands.map(c=>ruleSig(c.rule)).slice(0,200);
-  save();
-  if(pick.pk&&pick.pk.val==null){pick.pk.val=V; pick.pk.how='formato aprendido'; onMeasure(V,'trena');}
-  else if(pick.dp&&!pick.dp.used){pick.dp.used=true; onMeasure(V,'trena');}
-  toast(confirmed?'Formato confirmado':'Formato aprendido. Faça mais uma medição e ensine de novo para confirmar.');
-  $('#learnV').value=''; renderDev();
+  const V=parseNum($('#learnV').value), id=BT.device?.id;
+  if(!id||!BT.server?.connected){toast('Conecte a trena primeiro.');return;}
+  if(!(V>0&&V<=(BT.tuyaChars?50:500))){toast('Digite a distância em metros que aparece no visor.');return;}
+  const since=learning?.deviceId===id?learning.last:Date.now()-60000;
+  // Usar somente pacotes recentes e de uma nova medição, nunca o histórico acumulado.
+  const fresh=BT.dps.filter(p=>p.t>since&&p.type===2);
+  const recentPackets=BT.tuyaChars?[]:BT.packets.filter(p=>p.bytes&&p.t>since);
+  const recentLines=BT.tuyaChars?[]:BT.lines.filter(p=>p.t>since);
+  const candidates=learnFormat(V,recentPackets,recentLines,fresh);
+  if(!candidates.length){toast('Nenhuma leitura nova compatível. Pressione MEAS e tente novamente.');return;}
+  if(learning?.deviceId===id&&learning.values.some(v=>Math.abs(v-V)<0.005)){toast('Meça uma distância diferente.');return;}
+  const map=new Map(candidates.map(c=>[ruleSig(c.rule),c.rule]));
+  if(learning?.deviceId!==id){learning={deviceId:id,candidates:map,count:0,values:[],last:0};}
+  else {for(const k of learning.candidates.keys())if(!map.has(k))learning.candidates.delete(k);}
+  learning.last=Date.now();learning.count++;learning.values.push(V);
+  if(!learning.candidates.size){learning=null;toast('As amostras não coincidiram. Inicie novamente.');renderDev();return;}
+  if(learning.count>=2&&learning.candidates.size===1){
+    DB.set.rule={...learning.candidates.values().next().value,confirmed:true,validated:true,deviceId:id};
+    learning=null;save();refreshConn();toast('Formato validado. Faça uma nova medida para registrar automaticamente.');
+  }else{toast('Nova amostra necessária. Meça outra distância.');renderDev();}
+  $('#learnV').value='';
 }
 function addUuid(){
   let s=($('#uuidIn').value||'').trim().toLowerCase().replace(/^0x/,''); let u=null;
@@ -1691,7 +1637,7 @@ function importJSON(file){
 let installEvt=null;
 function openProjects(){
   openSheet(`<h2>Projetos</h2>
-  <ul class="plist">${DB.projects.map(p=>`<li><button class="pitem${p.id===DB.cur?' on':''}" data-act="openProj" data-id="${p.id}"><b>${esc(p.nome)}</b><small>${p.rooms.length} cômodo(s) · ${p.meds.length} medida(s)</small></button></li>`).join('')}</ul>
+  <ul class="plist">${DB.projects.map(p=>`<li><button class="pitem${p.id===DB.cur?' on':''}" data-act="openProj" data-id="${esc(p.id)}"><b>${esc(p.nome)}</b><small>${p.rooms.length} cômodo(s) · ${p.meds.length} medida(s)</small></button></li>`).join('')}</ul>
   <div class="sheet-row"><button class="btn danger" data-act="delProj">Excluir</button><button class="btn" data-act="dupProj">Duplicar</button><button class="btn" data-act="renProj">Renomear</button><button class="btn primary" data-act="newProj">Novo projeto</button></div>
   <div class="sheet-row"><label class="btn">Abrir backup<input type="file" id="impFile" accept=".json,application/json" hidden></label><button class="btn" data-act="backup">Salvar backup</button>${DESKTOP?'<button class="btn" data-act="abrirPasta">Abrir pasta</button>':(installEvt?'<button class="btn laser" data-act="install">Instalar app</button>':'')}</div>
   <p class="hint">${DESKTOP?'Os projetos ficam salvos em Documentos › Trena Soares (arquivo dados.json, com cópia diária na pasta Backups).':'Os projetos ficam guardados neste aparelho. Faça backup de vez em quando.'}</p>`);
@@ -1764,17 +1710,11 @@ const ACT={
   copyMed(b){const m=P().meds.find(x=>x.id===b.dataset.id); if(m) copyText(nf(m.v),'Valor copiado');},
   delMed(b){const p=P(); p.meds=p.meds.filter(x=>x.id!==b.dataset.id); save(); renderAll();},
   clearMeds(){openConfirm('Limpar medidas','Apagar o histórico de medidas deste projeto? Os valores já lançados nos cômodos continuam.','Limpar',()=>{P().meds=[]; save(); renderAll();});},
-  btOn(){btConnect();}, btOff(){btDisconnect();},
-  async btKnown(){
-    const d=BT.known[0]; if(!d) return;
-    try{await attach(d);}catch(e){setConn('off'); toast('Trena fora de alcance. Use Procurar trena.');}
-  },
-  forget(){DB.set.rule=null; DB.set.ruleSigs=[]; save(); renderDev(); toast('Formato apagado');},
+  btOn(){manualOff=false;btConnect();}, btBroad(){manualOff=false;btConnect(true);}, btOff(){btDisconnect();},
+  async btKnown(){const d=BT.known.find(x=>x.id===DB.set.lastDevice?.id);if(!d)return;manualOff=false;await attach(d);},
+  forget(){DB.set.rule=null;learning=null;save();refreshConn();toast('Faça novas leituras para validar.');},
   tuyaRetry(){startTuya();},
-  tuyaClear(){openConfirm('Apagar chave','Apagar os 3 dados da trena deste computador?','Apagar',()=>{DB.set.tuya=null; save(); ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); if(BT.tuya){BT.tuya.close(); BT.tuya=null;} if(BT.tuyaChars) BT.tuyaState='falta'; refreshConn(); renderDev();});},
-  tuyaCopy(){const t=DB.set.tuya; if(!t||!t.key) return; copyText(`TRENA:${t.id}|${t.uuid}|${t.key}`,'Copiado. Mande para o outro aparelho e cole no campo ID do dispositivo.');},
-  slCancel(){slStop(); Object.assign(SL,{st:'',qr:'',msg:'',token:''}); api('/api/smartlife/cancelar',{method:'POST'}).catch(()=>{}); renderDev();},
-  tuyaUse(b){const src=b.dataset.src==='sl'?SL.list:(BT.cloud&&BT.cloud.list); const d=src&&src[+b.dataset.i]; if(!d) return; ['tyId','tyUuid','tyKey'].forEach(id=>{const i=$('#'+id); if(i) i.value='';}); saveTuya({id:d.id,uuid:d.uuid,key:d.local_key,nome:d.nome});},
+  tuyaClear(){openConfirm('Apagar chave local','Apagar somente a cópia neste navegador? Preserve um backup privado se precisar dela depois.','Apagar',()=>{DB.set.tuya=null;save();if(BT.tuya){BT.tuya.close();BT.tuya=null;}if(BT.tuyaChars)BT.tuyaState='falta';for(const id of ['tyId','tyUuid','tyKey']){const i=$('#'+id);if(i)i.value='';}refreshConn();});},
   copyLog(){copyText(logText(),'Registro copiado. Pode colar no WhatsApp ou num e-mail.');},
   clearLog(){BT.packets=[]; BT.lines=[]; updateConsole();},
   delUuid(b){DB.set.uuids.splice(+b.dataset.i,1); save(); renderDev();},
@@ -1833,9 +1773,13 @@ document.addEventListener('input',e=>{
   if(e.target.id==='rName'){const r=curRoom(); if(r){r.nome=e.target.value||'Sem nome'; save(); queuePlan();}}
 });
 $$('.tabs [data-tab]').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
-$('#btnConn').addEventListener('click',()=>{const s=$('#btnConn').dataset.state; if(s==='on') setTab('dev'); else if(s==='off') btConnect();});
+$('#btnConn').addEventListener('click',()=>{const s=$('#btnConn').dataset.state; if(s==='on') setTab('dev'); else if(s==='off'){manualOff=false;btConnect();}});
 $('#btnProj').addEventListener('click',openProjects);
-$('#btnSim').addEventListener('click',()=>onMeasure(Math.round((0.8+Math.random()*5.6)*1000)/1000,'simulado'));
+$('#btnInstall').addEventListener('click',async()=>{
+  if(installEvt){installEvt.prompt();try{await installEvt.userChoice;}catch(e){}installEvt=null;return;}
+  if(matchMedia('(display-mode: standalone)').matches||navigator.standalone){toast('PWA já aberta em modo instalado.');return;}
+  openSheet('<h2>Instalar Trena Soares</h2><p>'+esc(isIOS?'No Safari, toque em Compartilhar e depois Adicionar à Tela de Início. Os projetos ficam disponíveis, mas o Bluetooth web não é aceito no iOS.':'Abra o menu do Chrome ou Edge e escolha Instalar aplicativo ou Adicionar à tela inicial.')+'</p><button class="btn primary" data-act="closeSheet">Entendi</button>');
+});
 $('#btnType').addEventListener('click',()=>{
   const t=UI.target, r=t&&roomById(t.room);
   if(r){const cur=getVal(r,t); openEntry({title:`${r.nome} · ${fieldLabel(r,t)}`,value:cur>0?nf(cur):'',onOk:v=>onMeasure(v,'manual')});}
@@ -1861,7 +1805,7 @@ $('#tExp').addEventListener('click',()=>{
 });
 $('#sheetWrap').addEventListener('click',e=>{if(e.target.id==='sheetWrap') closeSheet();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheetWrap').hidden) closeSheet();});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&BT.server&&BT.server.connected) keepAwake(true);});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.server?.connected)keepAwake(true);else if(!reconnecting)reconnectSaved();}});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault(); installEvt=e;});
 
 /* ================= início ================= */
@@ -1873,11 +1817,8 @@ async function boot(){
     window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/fechar');}catch(e){}});
   }
   resetUI(); setupPlan(); renderAll(); setTab(isWide()?'room':'plan');
-  if(btSupported()&&navigator.bluetooth.getDevices){navigator.bluetooth.getDevices().then(ds=>{BT.known=ds||[]; if(curSide()==='dev') renderDev();}).catch(()=>{});}
+  reconnectSaved();
   if(!DESKTOP&&'serviceWorker' in navigator&&/^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(()=>{});
-  if(!DESKTOP&&location.protocol==='https:'){
-    try{const r=await fetch('api/smartlife/ok',{cache:'no-store'}); const j=r.ok?await r.json():null; if(j&&j.ok){SLAPI=true; if(curSide()==='dev') renderDev();}}catch(e){}
-  }
 }
 boot();
 })();

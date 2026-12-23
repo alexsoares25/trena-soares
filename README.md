@@ -1,32 +1,48 @@
-# Trena Soares (versão web)
+# Trena Soares — PWA 1.3.0
 
-App para medir com a trena laser Bluetooth **Mileseey D5T** e desenhar o croqui da planta.
-Um app só para celular, iPad e notebook.
+Aplicativo instalável de medição e croqui, com funcionamento local e offline. A versão
+web não usa login ou API do Smart Life. Endereço: https://trena-soares.vercel.app/
 
-## Onde abrir
+## Compatibilidade
 
-- **Principal (Vercel):** o endereço que a Vercel der ao importar este repositório (ex.: trena-soares.vercel.app). Tem tudo, inclusive pegar a chave da trena pelo Smart Life.
-- **Alternativo:** https://raw.githack.com/alexsoares25/trena-soares/main/index.html (sem o login do Smart Life: a chave precisa ser colada).
+- Windows/macOS: Chrome ou Edge com adaptador BLE e permissões disponíveis.
+- Android: Chrome com Bluetooth ativado.
+- iPhone/iPad: a PWA pode ser instalada pelo Safari e usada para registrar medidas
+  manualmente, editar projetos e exportar. A API Web Bluetooth não está disponível
+  no Safari/Chrome do iOS; instalar uma PWA não concede acesso nativo ao Bluetooth.
 
-## Navegador
+## Conectar
 
-- **iPhone e iPad:** o Safari e o Chrome da Apple não têm Bluetooth para sites. Use o **Bluefy** (grátis na App Store).
-- **Android:** Chrome.
-- **Notebook:** Chrome ou Edge. No Windows também dá para usar o programa TrenaSoares.exe.
+1. Ligue a trena, feche outros aplicativos conectados a ela e toque em Conectar trena.
+2. Autorize a seleção no navegador. A busca prioriza nomes e serviços conhecidos.
+3. Dispositivos anteriormente autorizados e reconhecidos serão reconectados quando
+   `getDevices()` estiver disponível e a reconexão estiver habilitada.
+4. Para equipamentos Tuya BLE já vinculados, a autenticação exige os dados legítimos
+   do vínculo existente (ID, UUID, chave local). A PWA reaproveita os dados salvos,
+   sem login em nuvem. Se não houver chave, a descoberta GATT continua disponível,
+   mas não há como decifrar os dados. Nenhum novo vínculo/reset é feito.
+5. Para a D5T, o formato da distância precisa ser validado com amostras distintas
+   até restar uma hipótese única, vinculada àquele dispositivo. Só então novas
+   medidas são registradas automaticamente. Dados de acessórios com protocolos
+   abertos ainda requerem teste físico específico.
 
-## Chave da trena
+O armazenamento local do navegador guarda dados e credenciais já existentes.
+Não compartilhe a chave nem os arquivos do navegador; o backup de projetos exclui
+as credenciais. A chave local deve ter backup privado independente. A PWA não perde
+o histórico por contagem de medidas, mas o armazenamento do navegador é finito.
+Faça backups regularmente. Dados de aparelhos diferentes não são sincronizados.
 
-A D5T usa o Bluetooth criptografado da Tuya: o app precisa de Device ID, UUID e Local Key.
-Aba Trena › Chave da trena › "Pegar a chave pelo Smart Life": digite o Código do usuário
-(Smart Life › Eu › Configurações › Conta e segurança), gere o QR e leia com o Smart Life.
-No próprio celular a tela não se lê: gere o QR no notebook ou iPad, depois use **Copiar** e cole no celular.
+## Teste e limitações
 
-## Como funciona
+- Teste automatizado do núcleo e fluxo de descoberta com periférico simulado:
+  `node --test tests/pwa-core.test.cjs`. O roteiro de teste completo em Chromium
+  está em `tests/test_pwa_browser.py` (requer Playwright, Chromium e servidor HTTP local).
+- A integração D5T precisa de teste físico de descoberta, autenticação, validação
+  de distância, repetição de uma mesma medida, desconexão e reconexão.
+- O servidor Smart Life antigo permanece no histórico/código legado; a PWA não o usa.
+- Não foi implementado novo pareamento de equipamentos Tuya.
 
-- Arquivos do site na raiz (index.html, sw.js, manifest, fontes, ícones).
-- `api/smartlife.go`: função da Vercel que conversa com a Tuya (login por QR, lista de aparelhos).
-  Não guarda nada: o navegador manda o token do QR a cada consulta, e o acesso à conta é encerrado logo depois.
-- `slcore/`: código desse login (reescrito do SDK oficial tuya-device-sharing-sdk, MIT), com testes (`go test ./...`). Os testes usam só dados fictícios.
-- `internal/qr/`: cópia de rsc/qr (BSD) para desenhar o QR.
-
-Os projetos ficam guardados só no aparelho (navegador). Faça backup pelo menu do projeto.
+Referências:
+- https://developer.chrome.com/docs/capabilities/bluetooth
+- https://developer.mozilla.org/en-US/docs/Web/API/Bluetooth/getDevices
+- https://imagemeter.com/manual/bluetooth/mileseey-tuya/
